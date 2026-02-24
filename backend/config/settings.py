@@ -25,7 +25,10 @@ SECRET_KEY = 'django-insecure-dd$@p)18+&bfq1ad6s1c$i$jr+2!gl34wbwnhh42i!dx%7)pme
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+if DEBUG:
+    # Allow LAN device access during local development (phone + emulator testing).
+    ALLOWED_HOSTS = ["*"]
 
 
 # Application definition

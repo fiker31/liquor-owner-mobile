@@ -7,6 +7,20 @@ export default function RootLayout() {
     <>
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="index" />
+        <Stack.Screen
+          name="product-form"
+          options={{
+            headerShown: true,
+            title: 'Product Form',
+          }}
+        />
+        <Stack.Screen
+          name="sale-detail"
+          options={{
+            headerShown: true,
+            title: 'Sale Detail',
+          }}
+        />
       </Stack>
       <StatusBar style="auto" />
     </>
