@@ -1,3 +1,156 @@
+from decimal import Decimal
+from unittest.mock import patch
+
 from django.test import TestCase
 
-# Create your tests here.
+from .models import Category, Payment, Product, Sale, SaleItem, StockMovement
+from .services import (
+    create_sale_with_items_and_payment,
+    create_stock_movement,
+    get_product_stock,
+)
+
+
+class ServiceLayerTests(TestCase):
+    def setUp(self):
+        self.category = Category.objects.create(name="Whiskey")
+        self.product = Product.objects.create(
+            name="Test Bottle",
+            sku="SKU-001",
+            barcode="1234567890123",
+            category=self.category,
+            cost_price=Decimal("10.00"),
+            selling_price=Decimal("15.00"),
+        )
+
+    def test_get_product_stock_computes_from_mixed_movements(self):
+        StockMovement.objects.create(
+            product=self.product,
+            movement_type=StockMovement.MovementType.PURCHASE_IN,
+            quantity=10,
+        )
+        StockMovement.objects.create(
+            product=self.product,
+            movement_type=StockMovement.MovementType.RETURN_IN,
+            quantity=2,
+        )
+        StockMovement.objects.create(
+            product=self.product,
+            movement_type=StockMovement.MovementType.ADJUSTMENT_PLUS,
+            quantity=1,
+        )
+        StockMovement.objects.create(
+            product=self.product,
+            movement_type=StockMovement.MovementType.SALE_OUT,
+            quantity=3,
+        )
+        StockMovement.objects.create(
+            product=self.product,
+            movement_type=StockMovement.MovementType.ADJUSTMENT_MINUS,
+            quantity=2,
+        )
+        StockMovement.objects.create(
+            product=self.product,
+            movement_type=StockMovement.MovementType.WASTAGE,
+            quantity=1,
+        )
+
+        self.assertEqual(get_product_stock(self.product), 7)
+
+    def test_create_stock_movement_rejects_zero_quantity(self):
+        with self.assertRaisesMessage(ValueError, "Quantity must be greater than 0."):
+            create_stock_movement(
+                product=self.product,
+                movement_type=StockMovement.MovementType.PURCHASE_IN,
+                quantity=0,
+            )
+
+    def test_create_stock_movement_rejects_negative_quantity(self):
+        with self.assertRaisesMessage(ValueError, "Quantity must be greater than 0."):
+            create_stock_movement(
+                product=self.product,
+                movement_type=StockMovement.MovementType.PURCHASE_IN,
+                quantity=-5,
+            )
+
+    def test_create_sale_with_items_and_payment_succeeds_and_deducts_stock(self):
+        create_stock_movement(
+            product=self.product,
+            movement_type=StockMovement.MovementType.PURCHASE_IN,
+            quantity=10,
+        )
+
+        sale, payment = create_sale_with_items_and_payment(
+            items=[{"product_id": self.product.id, "quantity": 2}],
+            payment_method=Payment.Method.CASH,
+            payment_amount=Decimal("30.00"),
+            note="Walk-in sale",
+        )
+
+        self.assertEqual(Sale.objects.count(), 1)
+        self.assertEqual(SaleItem.objects.count(), 1)
+        self.assertEqual(Payment.objects.count(), 1)
+        self.assertEqual(sale.total_amount, Decimal("30.00"))
+        self.assertEqual(payment.amount, Decimal("30.00"))
+        self.assertEqual(get_product_stock(self.product), 8)
+
+    def test_create_sale_with_items_and_payment_fails_on_insufficient_stock(self):
+        create_stock_movement(
+            product=self.product,
+            movement_type=StockMovement.MovementType.PURCHASE_IN,
+            quantity=1,
+        )
+
+        with self.assertRaisesMessage(ValueError, "Not enough stock"):
+            create_sale_with_items_and_payment(
+                items=[{"product_id": self.product.id, "quantity": 2}],
+                payment_method=Payment.Method.CARD,
+                payment_amount=Decimal("30.00"),
+            )
+
+        self.assertEqual(Sale.objects.count(), 0)
+        self.assertEqual(SaleItem.objects.count(), 0)
+        self.assertEqual(Payment.objects.count(), 0)
+
+    def test_create_sale_with_items_and_payment_fails_on_invalid_quantity(self):
+        create_stock_movement(
+            product=self.product,
+            movement_type=StockMovement.MovementType.PURCHASE_IN,
+            quantity=10,
+        )
+
+        with self.assertRaisesMessage(ValueError, "Quantity must be greater than 0"):
+            create_sale_with_items_and_payment(
+                items=[{"product_id": self.product.id, "quantity": 0}],
+                payment_method=Payment.Method.BANK,
+                payment_amount=Decimal("0.01"),
+            )
+
+        self.assertEqual(Sale.objects.count(), 0)
+        self.assertEqual(SaleItem.objects.count(), 0)
+        self.assertEqual(Payment.objects.count(), 0)
+
+    def test_create_sale_with_items_and_payment_rolls_back_on_failure(self):
+        create_stock_movement(
+            product=self.product,
+            movement_type=StockMovement.MovementType.PURCHASE_IN,
+            quantity=5,
+        )
+
+        initial_sale_count = Sale.objects.count()
+        initial_item_count = SaleItem.objects.count()
+        initial_payment_count = Payment.objects.count()
+        initial_stock_movement_count = StockMovement.objects.count()
+
+        with patch("core.services.create_stock_movement", side_effect=ValueError("forced failure")):
+            with self.assertRaisesMessage(ValueError, "forced failure"):
+                create_sale_with_items_and_payment(
+                    items=[{"product_id": self.product.id, "quantity": 1}],
+                    payment_method=Payment.Method.CASH,
+                    payment_amount=Decimal("15.00"),
+                )
+
+        self.assertEqual(Sale.objects.count(), initial_sale_count)
+        self.assertEqual(SaleItem.objects.count(), initial_item_count)
+        self.assertEqual(Payment.objects.count(), initial_payment_count)
+        self.assertEqual(StockMovement.objects.count(), initial_stock_movement_count)
