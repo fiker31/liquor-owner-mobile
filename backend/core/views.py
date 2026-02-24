@@ -10,7 +10,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Product, Sale, StockMovement
+from .models import DailyExpense, Payment, Product, Sale, SaleItem, StockMovement
 from .serializers import (
     InventoryAdjustmentSerializer,
     ProductSerializer,
@@ -183,6 +183,105 @@ class DashboardSummaryView(APIView):
                 "low_stock_count": low_stock_count,
                 "recent_sales": recent_sales,
                 "recent_stock_movements": recent_stock_movements,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ReportsSummaryView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        start_date_raw = request.query_params.get("start_date")
+        end_date_raw = request.query_params.get("end_date")
+
+        if not start_date_raw or not end_date_raw:
+            return Response(
+                {"detail": "start_date and end_date are required (YYYY-MM-DD)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            start_date = parse_date(start_date_raw)
+        except ValueError:
+            start_date = None
+        if not start_date:
+            return Response(
+                {"detail": "Invalid start_date. Use YYYY-MM-DD."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            end_date = parse_date(end_date_raw)
+        except ValueError:
+            end_date = None
+        if not end_date:
+            return Response(
+                {"detail": "Invalid end_date. Use YYYY-MM-DD."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if start_date > end_date:
+            return Response(
+                {"detail": "start_date cannot be after end_date."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        sales_in_range = Sale.objects.filter(created_at__date__gte=start_date, created_at__date__lte=end_date)
+        total_sales_amount = sales_in_range.aggregate(total=Sum("total_amount"))["total"] or 0
+        sales_count = sales_in_range.count()
+
+        payment_rows = (
+            Payment.objects.filter(sale__created_at__date__gte=start_date, sale__created_at__date__lte=end_date)
+            .values("method")
+            .annotate(total=Sum("amount"))
+        )
+        totals_by_payment_method = {"cash": 0, "card": 0, "bank": 0}
+        for row in payment_rows:
+            totals_by_payment_method[row["method"]] = row["total"]
+
+        top_products_rows = (
+            SaleItem.objects.filter(sale__created_at__date__gte=start_date, sale__created_at__date__lte=end_date)
+            .values("product_id", "product__name", "product__sku")
+            .annotate(total_quantity=Sum("quantity"))
+            .order_by("-total_quantity")[:10]
+        )
+        top_products_by_quantity = [
+            {
+                "product_id": row["product_id"],
+                "product_name": row["product__name"],
+                "sku": row["product__sku"],
+                "total_quantity": row["total_quantity"],
+            }
+            for row in top_products_rows
+        ]
+
+        low_stock_products = [
+            {
+                "product_id": product.id,
+                "product_name": product.name,
+                "sku": product.sku,
+                "computed_stock": get_product_stock(product),
+            }
+            for product in Product.objects.all()
+            if get_product_stock(product) <= 5
+        ]
+
+        total_expenses = (
+            DailyExpense.objects.filter(expense_date__gte=start_date, expense_date__lte=end_date)
+            .aggregate(total=Sum("amount"))
+            .get("total")
+            or 0
+        )
+
+        return Response(
+            {
+                "total_sales_amount": total_sales_amount,
+                "sales_count": sales_count,
+                "totals_by_payment_method": totals_by_payment_method,
+                "top_products_by_quantity": top_products_by_quantity,
+                "low_stock_products": low_stock_products,
+                "total_expenses": total_expenses,
             },
             status=status.HTTP_200_OK,
         )

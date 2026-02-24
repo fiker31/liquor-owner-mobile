@@ -9,7 +9,7 @@ from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
-from .models import Category, Payment, Product, Sale, SaleItem, StockMovement
+from .models import Category, DailyExpense, Payment, Product, Sale, SaleItem, StockMovement
 from .services import (
     create_sale_with_items_and_payment,
     create_stock_movement,
@@ -593,3 +593,99 @@ class DashboardSummaryAPITests(TestCase):
         self.assertEqual(response.data["low_stock_count"], 1)
         self.assertEqual(len(response.data["recent_sales"]), 2)
         self.assertGreaterEqual(len(response.data["recent_stock_movements"]), 1)
+
+
+class ReportsSummaryAPITests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            username="owner7",
+            password="ownerpass123",
+        )
+        self.token = Token.objects.create(user=self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {self.token.key}")
+
+        self.category = Category.objects.create(name="Rum")
+        self.product_a = Product.objects.create(
+            name="Rum A",
+            sku="RUM-A",
+            barcode="600000000001",
+            category=self.category,
+            cost_price=Decimal("7.00"),
+            selling_price=Decimal("12.00"),
+        )
+        self.product_b = Product.objects.create(
+            name="Rum B",
+            sku="RUM-B",
+            barcode="600000000002",
+            category=self.category,
+            cost_price=Decimal("8.00"),
+            selling_price=Decimal("15.00"),
+        )
+
+        create_stock_movement(
+            product=self.product_a,
+            movement_type=StockMovement.MovementType.PURCHASE_IN,
+            quantity=20,
+        )
+        create_stock_movement(
+            product=self.product_b,
+            movement_type=StockMovement.MovementType.PURCHASE_IN,
+            quantity=5,
+        )
+
+        self.in_range_sale, _ = create_sale_with_items_and_payment(
+            items=[
+                {"product_id": self.product_a.id, "quantity": 2},
+                {"product_id": self.product_b.id, "quantity": 1},
+            ],
+            payment_method=Payment.Method.CASH,
+            payment_amount=Decimal("39.00"),
+            note="in range",
+        )
+        self.out_of_range_sale, _ = create_sale_with_items_and_payment(
+            items=[{"product_id": self.product_a.id, "quantity": 1}],
+            payment_method=Payment.Method.CARD,
+            payment_amount=Decimal("12.00"),
+            note="out of range",
+        )
+        Sale.objects.filter(id=self.out_of_range_sale.id).update(
+            created_at=timezone.now() - timedelta(days=10)
+        )
+
+        today = timezone.localdate()
+        DailyExpense.objects.create(
+            title="Ice",
+            amount=Decimal("5.00"),
+            note="in range expense",
+            expense_date=today,
+        )
+        DailyExpense.objects.create(
+            title="Old Expense",
+            amount=Decimal("50.00"),
+            note="out of range expense",
+            expense_date=today - timedelta(days=10),
+        )
+
+    def test_reports_summary_with_valid_date_filters(self):
+        today = timezone.localdate().isoformat()
+        response = self.client.get(f"/api/reports/summary/?start_date={today}&end_date={today}")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["total_sales_amount"], Decimal("39.00"))
+        self.assertEqual(response.data["sales_count"], 1)
+        self.assertEqual(response.data["totals_by_payment_method"]["cash"], Decimal("39.00"))
+        self.assertEqual(response.data["totals_by_payment_method"]["card"], 0)
+        self.assertEqual(response.data["totals_by_payment_method"]["bank"], 0)
+        self.assertGreaterEqual(len(response.data["top_products_by_quantity"]), 1)
+        self.assertGreaterEqual(len(response.data["low_stock_products"]), 1)
+        self.assertEqual(response.data["total_expenses"], Decimal("5.00"))
+
+    def test_reports_summary_returns_error_for_invalid_dates(self):
+        response = self.client.get("/api/reports/summary/?start_date=2026-99-99&end_date=2026-02-24")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data, {"detail": "Invalid start_date. Use YYYY-MM-DD."})
+
+        response = self.client.get("/api/reports/summary/?start_date=2026-02-25&end_date=2026-02-24")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data, {"detail": "start_date cannot be after end_date."})

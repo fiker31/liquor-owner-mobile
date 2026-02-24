@@ -7,6 +7,7 @@ from .views import (
     LoginView,
     ProductDetailView,
     ProductListCreateView,
+    ReportsSummaryView,
     SaleDetailView,
     SaleListCreateView,
 )
@@ -24,4 +25,5 @@ urlpatterns = [
     path("sales/", SaleListCreateView.as_view(), name="sale-list-create"),
     path("sales/<int:pk>/", SaleDetailView.as_view(), name="sale-detail"),
     path("dashboard/summary/", DashboardSummaryView.as_view(), name="dashboard-summary"),
+    path("reports/summary/", ReportsSummaryView.as_view(), name="reports-summary"),
 ]
