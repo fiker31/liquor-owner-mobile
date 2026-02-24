@@ -1,7 +1,11 @@
 from decimal import Decimal
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from django.test import TestCase
+from rest_framework import status
+from rest_framework.authtoken.models import Token
+from rest_framework.test import APIClient
 
 from .models import Category, Payment, Product, Sale, SaleItem, StockMovement
 from .services import (
@@ -154,3 +158,33 @@ class ServiceLayerTests(TestCase):
         self.assertEqual(SaleItem.objects.count(), initial_item_count)
         self.assertEqual(Payment.objects.count(), initial_payment_count)
         self.assertEqual(StockMovement.objects.count(), initial_stock_movement_count)
+
+
+class LoginAPITests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            username="owner",
+            password="ownerpass123",
+        )
+
+    def test_login_success_returns_token(self):
+        response = self.client.post(
+            "/api/auth/login/",
+            {"username": "owner", "password": "ownerpass123"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn("token", response.data)
+        self.assertTrue(Token.objects.filter(user=self.user, key=response.data["token"]).exists())
+
+    def test_login_failure_returns_clear_error_for_invalid_credentials(self):
+        response = self.client.post(
+            "/api/auth/login/",
+            {"username": "owner", "password": "wrong-password"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data, {"detail": "Invalid username or password."})
