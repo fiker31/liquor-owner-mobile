@@ -278,3 +278,73 @@ class ProductAPITests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]["sku"], "VOD-001")
+
+
+class InventoryAdjustmentAPITests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            username="owner3",
+            password="ownerpass123",
+        )
+        self.token = Token.objects.create(user=self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {self.token.key}")
+
+        self.category = Category.objects.create(name="Gin")
+        self.product = Product.objects.create(
+            name="House Gin",
+            sku="GIN-001",
+            barcode="200000000001",
+            category=self.category,
+            cost_price=Decimal("9.00"),
+            selling_price=Decimal("16.00"),
+        )
+
+    def test_inventory_adjustment_create_success_returns_movement_and_computed_stock(self):
+        response = self.client.post(
+            "/api/inventory/adjustments/",
+            {
+                "product_id": self.product.id,
+                "movement_type": "PURCHASE_IN",
+                "quantity": 12,
+                "note": "new stock delivery",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["product_id"], self.product.id)
+        self.assertEqual(response.data["movement_type"], "PURCHASE_IN")
+        self.assertEqual(response.data["quantity"], 12)
+        self.assertEqual(response.data["computed_stock"], 12)
+        self.assertEqual(StockMovement.objects.count(), 1)
+
+    def test_inventory_adjustment_create_fails_when_product_missing(self):
+        response = self.client.post(
+            "/api/inventory/adjustments/",
+            {
+                "product_id": 999999,
+                "movement_type": "PURCHASE_IN",
+                "quantity": 5,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["product_id"], ["Product not found."])
+        self.assertEqual(StockMovement.objects.count(), 0)
+
+    def test_inventory_adjustment_create_fails_when_quantity_invalid(self):
+        response = self.client.post(
+            "/api/inventory/adjustments/",
+            {
+                "product_id": self.product.id,
+                "movement_type": "PURCHASE_IN",
+                "quantity": 0,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["quantity"], ["Quantity must be greater than 0."])
+        self.assertEqual(StockMovement.objects.count(), 0)

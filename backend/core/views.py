@@ -2,13 +2,13 @@ from django.contrib.auth import authenticate
 from django.db.models import Q
 from rest_framework import status
 from rest_framework.authtoken.models import Token
-from rest_framework.generics import ListCreateAPIView, RetrieveUpdateAPIView
+from rest_framework.generics import CreateAPIView, ListCreateAPIView, RetrieveUpdateAPIView
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import Product
-from .serializers import ProductSerializer
+from .serializers import InventoryAdjustmentSerializer, ProductSerializer
 
 
 class HealthCheckView(APIView):
@@ -62,3 +62,8 @@ class ProductDetailView(RetrieveUpdateAPIView):
     serializer_class = ProductSerializer
     permission_classes = [IsAuthenticated]
     queryset = Product.objects.select_related("category").all()
+
+
+class InventoryAdjustmentCreateView(CreateAPIView):
+    serializer_class = InventoryAdjustmentSerializer
+    permission_classes = [IsAuthenticated]
