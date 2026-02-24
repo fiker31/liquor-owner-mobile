@@ -348,3 +348,91 @@ class InventoryAdjustmentAPITests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(response.data["quantity"], ["Quantity must be greater than 0."])
         self.assertEqual(StockMovement.objects.count(), 0)
+
+
+class SaleCheckoutAPITests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            username="owner4",
+            password="ownerpass123",
+        )
+        self.token = Token.objects.create(user=self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {self.token.key}")
+
+        self.category = Category.objects.create(name="Tequila")
+        self.product_one = Product.objects.create(
+            name="Silver Tequila",
+            sku="TEQ-001",
+            barcode="300000000001",
+            category=self.category,
+            cost_price=Decimal("11.00"),
+            selling_price=Decimal("18.00"),
+        )
+        self.product_two = Product.objects.create(
+            name="Gold Tequila",
+            sku="TEQ-002",
+            barcode="300000000002",
+            category=self.category,
+            cost_price=Decimal("12.00"),
+            selling_price=Decimal("20.00"),
+        )
+
+    def test_sale_checkout_success_returns_sale_summary(self):
+        create_stock_movement(
+            product=self.product_one,
+            movement_type=StockMovement.MovementType.PURCHASE_IN,
+            quantity=10,
+        )
+        create_stock_movement(
+            product=self.product_two,
+            movement_type=StockMovement.MovementType.PURCHASE_IN,
+            quantity=5,
+        )
+
+        response = self.client.post(
+            "/api/sales/",
+            {
+                "items": [
+                    {"product_id": self.product_one.id, "quantity": 2},
+                    {"product_id": self.product_two.id, "quantity": 1},
+                ],
+                "payment_method": "cash",
+                "payment_amount": "56.00",
+                "note": "manual sale",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertIn("id", response.data)
+        self.assertEqual(response.data["total_amount"], Decimal("56.00"))
+        self.assertEqual(len(response.data["items"]), 2)
+        self.assertEqual(response.data["payment"]["method"], "cash")
+        self.assertEqual(response.data["payment"]["amount"], Decimal("56.00"))
+        self.assertEqual(get_product_stock(self.product_one), 8)
+        self.assertEqual(get_product_stock(self.product_two), 4)
+
+    def test_sale_checkout_fails_on_insufficient_stock(self):
+        create_stock_movement(
+            product=self.product_one,
+            movement_type=StockMovement.MovementType.PURCHASE_IN,
+            quantity=1,
+        )
+
+        response = self.client.post(
+            "/api/sales/",
+            {
+                "items": [{"product_id": self.product_one.id, "quantity": 2}],
+                "payment_method": "cash",
+                "payment_amount": "36.00",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("detail", response.data)
+        self.assertIn("Not enough stock", str(response.data["detail"]))
+        self.assertEqual(Sale.objects.count(), 0)
+        self.assertEqual(SaleItem.objects.count(), 0)
+        self.assertEqual(Payment.objects.count(), 0)

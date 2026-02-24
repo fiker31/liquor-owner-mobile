@@ -6,6 +6,7 @@ from .views import (
     LoginView,
     ProductDetailView,
     ProductListCreateView,
+    SaleCheckoutView,
 )
 
 urlpatterns = [
@@ -18,4 +19,5 @@ urlpatterns = [
         InventoryAdjustmentCreateView.as_view(),
         name="inventory-adjustment-create",
     ),
+    path("sales/", SaleCheckoutView.as_view(), name="sale-checkout"),
 ]

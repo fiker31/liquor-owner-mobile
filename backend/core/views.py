@@ -8,7 +8,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import Product
-from .serializers import InventoryAdjustmentSerializer, ProductSerializer
+from .serializers import (
+    InventoryAdjustmentSerializer,
+    ProductSerializer,
+    SaleCheckoutSerializer,
+)
 
 
 class HealthCheckView(APIView):
@@ -66,4 +70,9 @@ class ProductDetailView(RetrieveUpdateAPIView):
 
 class InventoryAdjustmentCreateView(CreateAPIView):
     serializer_class = InventoryAdjustmentSerializer
+    permission_classes = [IsAuthenticated]
+
+
+class SaleCheckoutView(CreateAPIView):
+    serializer_class = SaleCheckoutSerializer
     permission_classes = [IsAuthenticated]

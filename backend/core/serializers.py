@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from .models import Product, StockMovement
-from .services import create_stock_movement, get_product_stock
+from .services import create_sale_with_items_and_payment, create_stock_movement, get_product_stock
 
 
 class ProductSerializer(serializers.ModelSerializer):
@@ -83,3 +83,55 @@ class InventoryAdjustmentSerializer(serializers.ModelSerializer):
         data = super().to_representation(instance)
         data["product_id"] = instance.product_id
         return data
+
+
+class SaleCheckoutItemInputSerializer(serializers.Serializer):
+    product_id = serializers.IntegerField()
+    quantity = serializers.IntegerField()
+
+
+class SaleCheckoutSerializer(serializers.Serializer):
+    items = SaleCheckoutItemInputSerializer(many=True)
+    payment_method = serializers.ChoiceField(choices=["cash", "card", "bank"])
+    payment_amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+    note = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def create(self, validated_data):
+        try:
+            sale, payment = create_sale_with_items_and_payment(
+                items=validated_data["items"],
+                payment_method=validated_data["payment_method"],
+                payment_amount=validated_data["payment_amount"],
+                note=validated_data.get("note", ""),
+            )
+        except ValueError as exc:
+            raise serializers.ValidationError({"detail": str(exc)})
+        return {"sale": sale, "payment": payment}
+
+    def to_representation(self, instance):
+        sale = instance["sale"]
+        payment = instance["payment"]
+
+        return {
+            "id": sale.id,
+            "created_at": sale.created_at,
+            "total_amount": sale.total_amount,
+            "note": sale.note,
+            "items": [
+                {
+                    "product_id": item.product_id,
+                    "product_name": item.product.name,
+                    "quantity": item.quantity,
+                    "unit_price": item.unit_price,
+                    "line_total": item.line_total,
+                }
+                for item in sale.items.select_related("product").all()
+            ],
+            "payment": {
+                "id": payment.id,
+                "method": payment.method,
+                "amount": payment.amount,
+                "reference": payment.reference,
+                "created_at": payment.created_at,
+            },
+        }
