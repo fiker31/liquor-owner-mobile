@@ -1,8 +1,10 @@
 from decimal import Decimal
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
@@ -436,3 +438,84 @@ class SaleCheckoutAPITests(TestCase):
         self.assertEqual(Sale.objects.count(), 0)
         self.assertEqual(SaleItem.objects.count(), 0)
         self.assertEqual(Payment.objects.count(), 0)
+
+
+class SalesHistoryAPITests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            username="owner5",
+            password="ownerpass123",
+        )
+        self.token = Token.objects.create(user=self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {self.token.key}")
+
+        self.category = Category.objects.create(name="Brandy")
+        self.product = Product.objects.create(
+            name="House Brandy",
+            sku="BRA-001",
+            barcode="400000000001",
+            category=self.category,
+            cost_price=Decimal("8.50"),
+            selling_price=Decimal("14.00"),
+        )
+        create_stock_movement(
+            product=self.product,
+            movement_type=StockMovement.MovementType.PURCHASE_IN,
+            quantity=20,
+        )
+
+        self.sale_old, _ = create_sale_with_items_and_payment(
+            items=[{"product_id": self.product.id, "quantity": 2}],
+            payment_method=Payment.Method.CASH,
+            payment_amount=Decimal("28.00"),
+            note="older sale",
+        )
+        Sale.objects.filter(id=self.sale_old.id).update(
+            created_at=timezone.now() - timedelta(days=5)
+        )
+        self.sale_old.refresh_from_db()
+
+        self.sale_new, _ = create_sale_with_items_and_payment(
+            items=[{"product_id": self.product.id, "quantity": 1}],
+            payment_method=Payment.Method.CARD,
+            payment_amount=Decimal("14.00"),
+            note="newer sale",
+        )
+
+    def test_sales_list_returns_newest_first(self):
+        response = self.client.get("/api/sales/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 2)
+        self.assertEqual(response.data[0]["id"], self.sale_new.id)
+        self.assertEqual(response.data[1]["id"], self.sale_old.id)
+
+    def test_sale_detail_returns_items_and_payment_details(self):
+        response = self.client.get(f"/api/sales/{self.sale_new.id}/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["id"], self.sale_new.id)
+        self.assertEqual(response.data["total_amount"], "14.00")
+        self.assertEqual(len(response.data["items"]), 1)
+        self.assertEqual(response.data["items"][0]["product_id"], self.product.id)
+        self.assertEqual(response.data["payment"]["method"], "card")
+        self.assertEqual(response.data["payment"]["amount"], Decimal("14.00"))
+
+    def test_sales_list_filters_by_date_and_payment_method(self):
+        start_date = (timezone.now() - timedelta(days=1)).date().isoformat()
+        response = self.client.get(f"/api/sales/?start_date={start_date}")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["id"], self.sale_new.id)
+
+        end_date = (timezone.now() - timedelta(days=3)).date().isoformat()
+        response = self.client.get(f"/api/sales/?end_date={end_date}")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["id"], self.sale_old.id)
+
+        response = self.client.get("/api/sales/?payment_method=cash")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["id"], self.sale_old.id)

@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import Product, StockMovement
+from .models import Product, Sale, StockMovement
 from .services import create_sale_with_items_and_payment, create_stock_movement, get_product_stock
 
 
@@ -134,4 +134,54 @@ class SaleCheckoutSerializer(serializers.Serializer):
                 "reference": payment.reference,
                 "created_at": payment.created_at,
             },
+        }
+
+
+class SaleListSerializer(serializers.ModelSerializer):
+    payment_method = serializers.SerializerMethodField()
+    payment_amount = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Sale
+        fields = ["id", "created_at", "total_amount", "note", "payment_method", "payment_amount"]
+
+    def get_payment_method(self, obj):
+        payment = obj.payments.order_by("-created_at").first()
+        return payment.method if payment else None
+
+    def get_payment_amount(self, obj):
+        payment = obj.payments.order_by("-created_at").first()
+        return payment.amount if payment else None
+
+
+class SaleDetailSerializer(serializers.ModelSerializer):
+    items = serializers.SerializerMethodField()
+    payment = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Sale
+        fields = ["id", "created_at", "total_amount", "note", "items", "payment"]
+
+    def get_items(self, obj):
+        return [
+            {
+                "product_id": item.product_id,
+                "product_name": item.product.name,
+                "quantity": item.quantity,
+                "unit_price": item.unit_price,
+                "line_total": item.line_total,
+            }
+            for item in obj.items.select_related("product").all()
+        ]
+
+    def get_payment(self, obj):
+        payment = obj.payments.order_by("-created_at").first()
+        if not payment:
+            return None
+        return {
+            "id": payment.id,
+            "method": payment.method,
+            "amount": payment.amount,
+            "reference": payment.reference,
+            "created_at": payment.created_at,
         }
