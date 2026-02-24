@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    DashboardSummaryView,
     HealthCheckView,
     InventoryAdjustmentCreateView,
     LoginView,
@@ -22,4 +23,5 @@ urlpatterns = [
     ),
     path("sales/", SaleListCreateView.as_view(), name="sale-list-create"),
     path("sales/<int:pk>/", SaleDetailView.as_view(), name="sale-detail"),
+    path("dashboard/summary/", DashboardSummaryView.as_view(), name="dashboard-summary"),
 ]

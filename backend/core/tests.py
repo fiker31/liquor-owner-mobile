@@ -519,3 +519,77 @@ class SalesHistoryAPITests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]["id"], self.sale_old.id)
+
+
+class DashboardSummaryAPITests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            username="owner6",
+            password="ownerpass123",
+        )
+        self.token = Token.objects.create(user=self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {self.token.key}")
+
+        self.category = Category.objects.create(name="Liqueur")
+        self.product_low = Product.objects.create(
+            name="Low Stock Bottle",
+            sku="LIQ-001",
+            barcode="500000000001",
+            category=self.category,
+            cost_price=Decimal("5.00"),
+            selling_price=Decimal("9.00"),
+        )
+        self.product_ok = Product.objects.create(
+            name="Normal Stock Bottle",
+            sku="LIQ-002",
+            barcode="500000000002",
+            category=self.category,
+            cost_price=Decimal("6.00"),
+            selling_price=Decimal("10.00"),
+        )
+
+        create_stock_movement(
+            product=self.product_low,
+            movement_type=StockMovement.MovementType.PURCHASE_IN,
+            quantity=5,
+            note="initial low stock",
+        )
+        create_stock_movement(
+            product=self.product_ok,
+            movement_type=StockMovement.MovementType.PURCHASE_IN,
+            quantity=8,
+            note="initial normal stock",
+        )
+
+        self.today_sale, _ = create_sale_with_items_and_payment(
+            items=[{"product_id": self.product_ok.id, "quantity": 1}],
+            payment_method=Payment.Method.CASH,
+            payment_amount=Decimal("10.00"),
+            note="today sale",
+        )
+        self.old_sale, _ = create_sale_with_items_and_payment(
+            items=[{"product_id": self.product_ok.id, "quantity": 1}],
+            payment_method=Payment.Method.CARD,
+            payment_amount=Decimal("10.00"),
+            note="old sale",
+        )
+        Sale.objects.filter(id=self.old_sale.id).update(
+            created_at=timezone.now() - timedelta(days=1)
+        )
+
+    def test_dashboard_summary_returns_expected_shape_and_values(self):
+        response = self.client.get("/api/dashboard/summary/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn("today_sales_total", response.data)
+        self.assertIn("today_sales_count", response.data)
+        self.assertIn("low_stock_count", response.data)
+        self.assertIn("recent_sales", response.data)
+        self.assertIn("recent_stock_movements", response.data)
+
+        self.assertEqual(response.data["today_sales_total"], Decimal("10.00"))
+        self.assertEqual(response.data["today_sales_count"], 1)
+        self.assertEqual(response.data["low_stock_count"], 1)
+        self.assertEqual(len(response.data["recent_sales"]), 2)
+        self.assertGreaterEqual(len(response.data["recent_stock_movements"]), 1)

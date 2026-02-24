@@ -1,6 +1,7 @@
 from django.contrib.auth import authenticate
-from django.db.models import Q
+from django.db.models import Q, Sum
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.dateparse import parse_date
 from rest_framework import status
 from rest_framework.authtoken.models import Token
@@ -9,7 +10,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Product, Sale
+from .models import Product, Sale, StockMovement
 from .serializers import (
     InventoryAdjustmentSerializer,
     ProductSerializer,
@@ -17,6 +18,7 @@ from .serializers import (
     SaleCheckoutSerializer,
     SaleListSerializer,
 )
+from .services import get_product_stock
 
 
 class HealthCheckView(APIView):
@@ -129,3 +131,58 @@ class SaleDetailView(APIView):
         sale = get_object_or_404(Sale, pk=pk)
         serializer = SaleDetailSerializer(sale)
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class DashboardSummaryView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        today = timezone.localdate()
+
+        today_sales = Sale.objects.filter(created_at__date=today)
+        today_sales_total = today_sales.aggregate(total=Sum("total_amount"))["total"] or 0
+        today_sales_count = today_sales.count()
+
+        low_stock_count = sum(
+            1 for product in Product.objects.all() if get_product_stock(product) <= 5
+        )
+
+        recent_sales_qs = Sale.objects.prefetch_related("payments").order_by("-created_at")[:5]
+        recent_sales = [
+            {
+                "id": sale.id,
+                "created_at": sale.created_at,
+                "total_amount": sale.total_amount,
+                "payment_method": (
+                    sale.payments.order_by("-created_at").first().method
+                    if sale.payments.exists()
+                    else None
+                ),
+            }
+            for sale in recent_sales_qs
+        ]
+
+        recent_movements_qs = StockMovement.objects.select_related("product").order_by("-created_at")[:10]
+        recent_stock_movements = [
+            {
+                "id": movement.id,
+                "product_id": movement.product_id,
+                "product_name": movement.product.name,
+                "movement_type": movement.movement_type,
+                "quantity": movement.quantity,
+                "note": movement.note,
+                "created_at": movement.created_at,
+            }
+            for movement in recent_movements_qs
+        ]
+
+        return Response(
+            {
+                "today_sales_total": today_sales_total,
+                "today_sales_count": today_sales_count,
+                "low_stock_count": low_stock_count,
+                "recent_sales": recent_sales,
+                "recent_stock_movements": recent_stock_movements,
+            },
+            status=status.HTTP_200_OK,
+        )
