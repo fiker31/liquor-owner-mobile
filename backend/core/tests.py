@@ -188,3 +188,93 @@ class LoginAPITests(TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(response.data, {"detail": "Invalid username or password."})
+
+
+class ProductAPITests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            username="owner2",
+            password="ownerpass123",
+        )
+        self.token = Token.objects.create(user=self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {self.token.key}")
+
+        self.category = Category.objects.create(name="Vodka")
+        self.product = Product.objects.create(
+            name="Classic Vodka",
+            sku="VOD-001",
+            barcode="100000000001",
+            category=self.category,
+            cost_price=Decimal("8.00"),
+            selling_price=Decimal("12.00"),
+            is_active=True,
+            is_age_restricted=True,
+        )
+
+    def test_product_list_returns_items_with_computed_stock(self):
+        create_stock_movement(
+            product=self.product,
+            movement_type=StockMovement.MovementType.PURCHASE_IN,
+            quantity=10,
+        )
+        create_stock_movement(
+            product=self.product,
+            movement_type=StockMovement.MovementType.SALE_OUT,
+            quantity=3,
+        )
+
+        response = self.client.get("/api/products/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["id"], self.product.id)
+        self.assertEqual(response.data[0]["computed_stock"], 7)
+
+    def test_product_create_creates_new_product(self):
+        response = self.client.post(
+            "/api/products/",
+            {
+                "name": "New Vodka",
+                "sku": "VOD-002",
+                "barcode": "100000000002",
+                "category": self.category.id,
+                "cost_price": "9.50",
+                "selling_price": "14.00",
+                "is_active": True,
+                "is_age_restricted": True,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Product.objects.filter(sku="VOD-002").count(), 1)
+        self.assertEqual(response.data["computed_stock"], 0)
+
+    def test_product_update_patch_updates_fields(self):
+        response = self.client.patch(
+            f"/api/products/{self.product.id}/",
+            {"name": "Classic Vodka 750ml", "selling_price": "13.50"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.name, "Classic Vodka 750ml")
+        self.assertEqual(self.product.selling_price, Decimal("13.50"))
+
+    def test_product_list_search_filters_by_q(self):
+        Product.objects.create(
+            name="Rum Special",
+            sku="RUM-001",
+            barcode="100000000003",
+            category=self.category,
+            cost_price=Decimal("7.00"),
+            selling_price=Decimal("11.00"),
+        )
+
+        response = self.client.get("/api/products/?q=vod")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["sku"], "VOD-001")
