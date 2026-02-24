@@ -9,7 +9,7 @@ from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
-from .models import Category, DailyExpense, Payment, Product, Sale, SaleItem, StockMovement
+from .models import AuditEntry, Category, DailyExpense, Payment, Product, Sale, SaleItem, StockMovement
 from .services import (
     create_sale_with_items_and_payment,
     create_stock_movement,
@@ -689,3 +689,182 @@ class ReportsSummaryAPITests(TestCase):
         response = self.client.get("/api/reports/summary/?start_date=2026-02-25&end_date=2026-02-24")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(response.data, {"detail": "start_date cannot be after end_date."})
+
+
+class DailyExpenseAPITests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            username="owner8",
+            password="ownerpass123",
+        )
+        self.token = Token.objects.create(user=self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {self.token.key}")
+
+        self.expense_old = DailyExpense.objects.create(
+            title="Cleaning Supplies",
+            amount=Decimal("25.00"),
+            note="monthly restock",
+            expense_date=timezone.localdate() - timedelta(days=7),
+        )
+        self.expense_new = DailyExpense.objects.create(
+            title="Utility Bill",
+            amount=Decimal("40.00"),
+            note="electricity",
+            expense_date=timezone.localdate(),
+        )
+
+    def test_expense_list_with_date_range_filter(self):
+        start_date = (timezone.localdate() - timedelta(days=1)).isoformat()
+        end_date = timezone.localdate().isoformat()
+
+        response = self.client.get(f"/api/expenses/?start_date={start_date}&end_date={end_date}")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["id"], self.expense_new.id)
+
+    def test_expense_create_success(self):
+        response = self.client.post(
+            "/api/expenses/",
+            {
+                "title": "Internet",
+                "amount": "30.50",
+                "note": "monthly payment",
+                "expense_date": timezone.localdate().isoformat(),
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["title"], "Internet")
+        self.assertEqual(DailyExpense.objects.filter(title="Internet").count(), 1)
+
+    def test_expense_update_patch(self):
+        response = self.client.patch(
+            f"/api/expenses/{self.expense_old.id}/",
+            {"title": "Cleaning Materials", "amount": "27.00"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.expense_old.refresh_from_db()
+        self.assertEqual(self.expense_old.title, "Cleaning Materials")
+        self.assertEqual(self.expense_old.amount, Decimal("27.00"))
+
+    def test_expense_delete(self):
+        response = self.client.delete(f"/api/expenses/{self.expense_new.id}/")
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(DailyExpense.objects.filter(id=self.expense_new.id).exists())
+
+
+class ExportCSVAPITests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            username="owner9",
+            password="ownerpass123",
+        )
+        self.token = Token.objects.create(user=self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {self.token.key}")
+
+        self.category = Category.objects.create(name="Whiskey Export")
+        self.product = Product.objects.create(
+            name="Export Bottle",
+            sku="EXP-001",
+            barcode="777000000001",
+            category=self.category,
+            cost_price=Decimal("10.00"),
+            selling_price=Decimal("15.00"),
+        )
+        create_stock_movement(
+            product=self.product,
+            movement_type=StockMovement.MovementType.PURCHASE_IN,
+            quantity=20,
+        )
+
+        self.sale, _ = create_sale_with_items_and_payment(
+            items=[{"product_id": self.product.id, "quantity": 2}],
+            payment_method=Payment.Method.CASH,
+            payment_amount=Decimal("30.00"),
+            note="csv export sale",
+        )
+
+    def test_export_sales_csv_returns_csv_content(self):
+        today = timezone.localdate().isoformat()
+        response = self.client.get(
+            f"/api/exports/sales.csv?start_date={today}&end_date={today}"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response["Content-Type"].startswith("text/csv"))
+        content = response.content.decode("utf-8")
+        self.assertIn("sale_id,sale_date,product_name", content)
+        self.assertIn("Export Bottle", content)
+        self.assertIn("EXP-001", content)
+        self.assertIn("cash", content)
+
+    def test_export_products_csv_returns_csv_content(self):
+        response = self.client.get("/api/exports/products.csv")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response["Content-Type"].startswith("text/csv"))
+        content = response.content.decode("utf-8")
+        self.assertIn("name,sku,barcode,category,cost_price,selling_price,computed_stock,is_active", content)
+        self.assertIn("Export Bottle,EXP-001,777000000001,Whiskey Export,10.00,15.00,18,True", content)
+
+    def test_export_sales_csv_validates_dates(self):
+        response = self.client.get("/api/exports/sales.csv?start_date=2026-99-99&end_date=2026-02-24")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data, {"detail": "Invalid start_date. Use YYYY-MM-DD."})
+
+
+class AuditLogAPITests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            username="owner10",
+            password="ownerpass123",
+        )
+        self.token = Token.objects.create(user=self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {self.token.key}")
+
+        self.log_old = AuditEntry.objects.create(
+            action="SALE_CREATED",
+            entity_type="Sale",
+            entity_id=1,
+            description="Created sale #1",
+        )
+        self.log_new = AuditEntry.objects.create(
+            action="PRODUCT_UPDATED",
+            entity_type="Product",
+            entity_id=2,
+            description="Updated product #2",
+        )
+        AuditEntry.objects.filter(id=self.log_old.id).update(
+            created_at=timezone.now() - timedelta(days=5)
+        )
+
+    def test_audit_logs_list_with_pagination_and_filters(self):
+        response = self.client.get("/api/audit-logs/?page=1&limit=1")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 2)
+        self.assertEqual(response.data["page"], 1)
+        self.assertEqual(response.data["limit"], 1)
+        self.assertEqual(len(response.data["results"]), 1)
+
+        response = self.client.get("/api/audit-logs/?action=PRODUCT_UPDATED")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"][0]["action"], "PRODUCT_UPDATED")
+
+        response = self.client.get("/api/audit-logs/?entity_type=Sale")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"][0]["entity_type"], "Sale")
+
+    def test_audit_logs_list_validates_date_filters(self):
+        response = self.client.get("/api/audit-logs/?start_date=2026-99-99")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data, {"detail": "Invalid start_date. Use YYYY-MM-DD."})

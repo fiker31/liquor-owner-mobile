@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import Product, Sale, StockMovement
+from .models import AuditEntry, DailyExpense, Product, Sale, StockMovement
 from .services import create_sale_with_items_and_payment, create_stock_movement, get_product_stock
 
 
@@ -185,3 +185,25 @@ class SaleDetailSerializer(serializers.ModelSerializer):
             "reference": payment.reference,
             "created_at": payment.created_at,
         }
+
+
+class DailyExpenseSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = DailyExpense
+        fields = ["id", "title", "amount", "note", "expense_date"]
+
+    def validate_title(self, value):
+        if not value.strip():
+            raise serializers.ValidationError("Title is required.")
+        return value
+
+    def validate_amount(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("Amount must be greater than 0.")
+        return value
+
+
+class AuditEntrySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AuditEntry
+        fields = ["id", "action", "entity_type", "entity_id", "description", "created_at"]
