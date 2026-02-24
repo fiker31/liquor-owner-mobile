@@ -1,18 +1,31 @@
 import axios from 'axios';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
+  Animated,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
+import { TextInput as PaperTextInput } from 'react-native-paper';
 
+import {
+  AppButton,
+  AppCard,
+  AppInput,
+  AppScreen,
+  AppText,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+} from '../components/ui';
 import { api } from '../services/api';
+import { tokens } from '../theme/tokens';
+import { AppIcon } from '../ui/icons';
 
 type Product = {
   id: number;
@@ -38,6 +51,37 @@ const MOVEMENT_TYPES = [
   'WASTAGE',
 ] as const;
 
+const MOVEMENT_META: Record<
+  (typeof MOVEMENT_TYPES)[number],
+  { label: string; description: string; tone: 'positive' | 'warning' }
+> = {
+  PURCHASE_IN: {
+    label: 'Purchase In',
+    description: 'New stock from supplier',
+    tone: 'positive',
+  },
+  ADJUSTMENT_PLUS: {
+    label: 'Adjustment +',
+    description: 'Stock correction increase',
+    tone: 'positive',
+  },
+  ADJUSTMENT_MINUS: {
+    label: 'Adjustment -',
+    description: 'Stock correction decrease',
+    tone: 'warning',
+  },
+  RETURN_IN: {
+    label: 'Return In',
+    description: 'Customer return added back',
+    tone: 'positive',
+  },
+  WASTAGE: {
+    label: 'Wastage',
+    description: 'Damaged/expired stock removed',
+    tone: 'warning',
+  },
+};
+
 export default function InventoryAdjustmentScreen() {
   const [products, setProducts] = useState<Product[]>([]);
   const [isLoadingProducts, setIsLoadingProducts] = useState(true);
@@ -50,9 +94,11 @@ export default function InventoryAdjustmentScreen() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
+  const [lastComputedStock, setLastComputedStock] = useState<number | null>(null);
 
   const [isProductModalVisible, setIsProductModalVisible] = useState(false);
   const [productSearch, setProductSearch] = useState('');
+  const successAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     async function loadProducts() {
@@ -111,6 +157,7 @@ export default function InventoryAdjustmentScreen() {
   async function handleSubmit() {
     setErrorMessage('');
     setSuccessMessage('');
+    setLastComputedStock(null);
 
     const validationError = validateForm();
     if (validationError) {
@@ -132,10 +179,18 @@ export default function InventoryAdjustmentScreen() {
       });
 
       setSuccessMessage(
-        `Saved. Updated stock for ${selectedProduct.name}: ${response.data.computed_stock}`
+        `Adjustment saved for ${selectedProduct.name}. Stock is now ${response.data.computed_stock}.`
       );
+      setLastComputedStock(response.data.computed_stock);
       setQuantity('');
       setNote('');
+
+      successAnim.setValue(0);
+      Animated.timing(successAnim, {
+        toValue: 1,
+        duration: 280,
+        useNativeDriver: true,
+      }).start();
     } catch (error) {
       if (axios.isAxiosError(error)) {
         const detail = error.response?.data?.detail;
@@ -159,88 +214,202 @@ export default function InventoryAdjustmentScreen() {
     }
   }
 
+  if (isLoadingProducts) {
+    return (
+      <AppScreen>
+        <LoadingState message="Loading products..." />
+      </AppScreen>
+    );
+  }
+
+  if (errorMessage && !products.length) {
+    return (
+      <AppScreen>
+        <ErrorState title="Could not load products" message={errorMessage} />
+      </AppScreen>
+    );
+  }
+
+  const isWarningMovement = MOVEMENT_META[movementType].tone === 'warning';
+
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <Text style={styles.title}>Inventory Adjustment</Text>
-
-      {isLoadingProducts ? (
-        <View style={styles.loadingRow}>
-          <ActivityIndicator />
-          <Text style={styles.loadingText}>Loading products...</Text>
+    <AppScreen scrollable>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        <View style={styles.headerRow}>
+          <View>
+            <AppText variant="title">Inventory Adjustment</AppText>
+            <AppText muted>Record incoming or corrective stock changes</AppText>
+          </View>
+          <View style={styles.headerIconWrap}>
+            <AppIcon name="inventory" size="lg" color={tokens.colors.primary} />
+          </View>
         </View>
-      ) : null}
 
-      <Text style={styles.label}>Product</Text>
-      <Pressable
-        onPress={() => setIsProductModalVisible(true)}
-        style={styles.selectButton}
-        disabled={isLoadingProducts}
-      >
-        <Text style={styles.selectButtonText}>
-          {selectedProduct ? `${selectedProduct.name} (${selectedProduct.sku})` : 'Select product'}
-        </Text>
-      </Pressable>
+        <AppCard style={styles.sectionCard}>
+          <View style={styles.sectionHeader}>
+            <AppIcon name="products" size="sm" color={tokens.colors.primary} />
+            <AppText variant="subtitle">Product</AppText>
+          </View>
+          <Pressable onPress={() => setIsProductModalVisible(true)} style={styles.selectorButton}>
+            <View style={styles.selectorLeft}>
+              <AppIcon name="search" size="sm" color={tokens.colors.textSecondary} />
+              <View style={{ flex: 1 }}>
+                <AppText numberOfLines={1}>
+                  {selectedProduct
+                    ? `${selectedProduct.name} (${selectedProduct.sku || selectedProduct.barcode || 'N/A'})`
+                    : 'Select product'}
+                </AppText>
+                <AppText muted style={styles.selectorHint}>
+                  Tap to choose from your catalog
+                </AppText>
+              </View>
+            </View>
+            <AppIcon name="search" size="sm" color={tokens.colors.primary} />
+          </Pressable>
+        </AppCard>
 
-      <Text style={styles.label}>Movement Type</Text>
-      <View style={styles.chipsRow}>
-        {MOVEMENT_TYPES.map((type) => {
-          const isSelected = movementType === type;
-          return (
-            <Pressable
-              key={type}
-              onPress={() => setMovementType(type)}
-              style={[styles.typeChip, isSelected ? styles.typeChipSelected : null]}
-            >
-              <Text style={[styles.typeChipText, isSelected ? styles.typeChipTextSelected : null]}>
-                {type}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+        <AppCard style={styles.sectionCard}>
+          <View style={styles.sectionHeader}>
+            <AppIcon
+              name={isWarningMovement ? 'warning' : 'success'}
+              size="sm"
+              color={isWarningMovement ? tokens.colors.warning : tokens.colors.success}
+            />
+            <AppText variant="subtitle">Movement Type</AppText>
+          </View>
 
-      <Text style={styles.label}>Quantity</Text>
-      <TextInput
-        style={styles.input}
-        value={quantity}
-        onChangeText={setQuantity}
-        placeholder="Enter quantity"
-        keyboardType="number-pad"
-      />
+          <View style={styles.movementGrid}>
+            {MOVEMENT_TYPES.map((type) => {
+              const isSelected = movementType === type;
+              const isWarning = MOVEMENT_META[type].tone === 'warning';
+              return (
+                <Pressable
+                  key={type}
+                  onPress={() => setMovementType(type)}
+                  style={[
+                    styles.movementCard,
+                    isSelected && styles.movementCardSelected,
+                    isWarning && styles.movementCardWarning,
+                    isSelected && isWarning && styles.movementCardWarningSelected,
+                  ]}
+                >
+                  <AppText
+                    style={[
+                      styles.movementLabel,
+                      isSelected && styles.movementLabelSelected,
+                      isWarning && styles.movementLabelWarning,
+                    ]}
+                  >
+                    {MOVEMENT_META[type].label}
+                  </AppText>
+                  <AppText muted style={styles.movementDescription}>
+                    {MOVEMENT_META[type].description}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </View>
 
-      <Text style={styles.label}>Note (optional)</Text>
-      <TextInput
-        style={[styles.input, styles.noteInput]}
-        value={note}
-        onChangeText={setNote}
-        placeholder="Reason / note"
-        multiline
-      />
+          {isWarningMovement ? (
+            <View style={styles.warningHint}>
+              <AppIcon name="warning" size="sm" color={tokens.colors.warning} />
+              <AppText style={styles.warningHintText}>
+                This movement reduces stock. Double-check quantity before saving.
+              </AppText>
+            </View>
+          ) : null}
+        </AppCard>
 
-      {errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
-      {successMessage ? <Text style={styles.successText}>{successMessage}</Text> : null}
+        <AppCard style={styles.sectionCard}>
+          <View style={styles.sectionHeader}>
+            <AppIcon name="edit" size="sm" color={tokens.colors.primary} />
+            <AppText variant="subtitle">Adjustment Details</AppText>
+          </View>
+          <AppInput
+            keyboardType="number-pad"
+            label="Quantity"
+            onChangeText={setQuantity}
+            placeholder="Enter quantity"
+            value={quantity}
+          />
+          <AppInput
+            label="Note (optional)"
+            multiline
+            onChangeText={setNote}
+            placeholder="Reason for this adjustment"
+            style={styles.noteInput}
+            value={note}
+          />
+        </AppCard>
 
-      <Pressable
-        onPress={handleSubmit}
-        disabled={isSubmitting || isLoadingProducts}
-        style={[styles.submitButton, isSubmitting ? styles.submitButtonDisabled : null]}
-      >
-        {isSubmitting ? (
-          <ActivityIndicator color="#fff" />
-        ) : (
-          <Text style={styles.submitButtonText}>Save Adjustment</Text>
-        )}
-      </Pressable>
+        {errorMessage ? (
+          <View style={styles.errorBox}>
+            <AppIcon name="warning" size="sm" color={tokens.colors.error} />
+            <AppText style={styles.errorText}>{errorMessage}</AppText>
+          </View>
+        ) : null}
+
+        {successMessage ? (
+          <Animated.View
+            style={[
+              styles.successCardWrap,
+              {
+                opacity: successAnim,
+                transform: [
+                  {
+                    translateY: successAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [8, 0],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <AppCard>
+              <View style={styles.successHeader}>
+                <AppIcon name="success" size="sm" color={tokens.colors.success} />
+                <AppText variant="subtitle">Adjustment Saved</AppText>
+              </View>
+              <AppText>{successMessage}</AppText>
+              {lastComputedStock !== null ? (
+                <View style={styles.stockPill}>
+                  <AppText style={styles.stockPillLabel}>Updated Stock</AppText>
+                  <AppText style={styles.stockPillValue}>{lastComputedStock}</AppText>
+                </View>
+              ) : null}
+            </AppCard>
+          </Animated.View>
+        ) : null}
+
+        <AppButton
+          disabled={isSubmitting || isLoadingProducts}
+          loading={isSubmitting}
+          mode="contained"
+          onPress={handleSubmit}
+          style={styles.submitButton}
+        >
+          Save Adjustment
+        </AppButton>
+        </ScrollView>
+      </KeyboardAvoidingView>
 
       <Modal visible={isProductModalVisible} animationType="slide" transparent>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Select Product</Text>
-            <TextInput
-              style={styles.input}
-              value={productSearch}
+            <View style={styles.modalTitleRow}>
+              <AppText variant="subtitle">Select Product</AppText>
+              <Pressable onPress={() => setIsProductModalVisible(false)}>
+                <AppText style={{ color: tokens.colors.primary }}>Close</AppText>
+              </Pressable>
+            </View>
+
+            <AppInput
+              left={<PaperTextInput.Icon icon="magnify" />}
               onChangeText={setProductSearch}
               placeholder="Search by name / SKU / barcode"
+              value={productSearch}
             />
 
             <FlatList
@@ -256,171 +425,203 @@ export default function InventoryAdjustmentScreen() {
                     setProductSearch('');
                   }}
                 >
-                  <Text style={styles.productOptionTitle}>{item.name}</Text>
-                  <Text style={styles.productOptionMeta}>
+                  <AppText>{item.name}</AppText>
+                  <AppText muted style={styles.productOptionMeta}>
                     {item.sku || item.barcode || 'No SKU / barcode'}
-                  </Text>
+                  </AppText>
                 </Pressable>
               )}
-              ListEmptyComponent={<Text style={styles.emptyText}>No products found.</Text>}
+              ListEmptyComponent={<EmptyState title="No products found" message="Try another search." />}
             />
-
-            <Pressable onPress={() => setIsProductModalVisible(false)} style={styles.closeButton}>
-              <Text style={styles.closeButtonText}>Close</Text>
-            </Pressable>
           </View>
         </View>
       </Modal>
-    </ScrollView>
+    </AppScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f7f8fa',
-  },
-  content: {
-    padding: 16,
-    paddingBottom: 24,
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: '700',
-    marginBottom: 12,
-  },
-  loadingRow: {
-    flexDirection: 'row',
+  headerRow: {
     alignItems: 'center',
-    marginBottom: 8,
-  },
-  loadingText: {
-    marginLeft: 8,
-    color: '#666',
-  },
-  label: {
-    marginTop: 8,
-    marginBottom: 6,
-    fontWeight: '500',
-    color: '#111827',
-  },
-  selectButton: {
-    backgroundColor: '#fff',
-    borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-  },
-  selectButtonText: {
-    color: '#111827',
-  },
-  chipsRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
+    justifyContent: 'space-between',
+    marginBottom: tokens.spacing.md,
   },
-  typeChip: {
-    borderWidth: 1,
-    borderColor: '#d1d5db',
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    backgroundColor: '#fff',
-  },
-  typeChipSelected: {
-    backgroundColor: '#1d4ed8',
-    borderColor: '#1d4ed8',
-  },
-  typeChipText: {
-    fontSize: 12,
-    color: '#374151',
-  },
-  typeChipTextSelected: {
-    color: '#fff',
-  },
-  input: {
-    backgroundColor: '#fff',
-    borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  noteInput: {
-    minHeight: 80,
-    textAlignVertical: 'top',
-  },
-  errorText: {
-    color: '#c62828',
-    marginTop: 10,
-  },
-  successText: {
-    color: '#0f766e',
-    marginTop: 10,
-  },
-  submitButton: {
-    marginTop: 14,
-    backgroundColor: '#1d4ed8',
-    paddingVertical: 12,
-    borderRadius: 8,
+  headerIconWrap: {
     alignItems: 'center',
-  },
-  submitButtonDisabled: {
-    opacity: 0.7,
-  },
-  submitButtonText: {
-    color: '#fff',
-    fontWeight: '600',
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.3)',
+    backgroundColor: tokens.colors.surface,
+    borderColor: tokens.colors.border,
+    borderRadius: tokens.radii.pill,
+    borderWidth: 1,
+    height: 46,
     justifyContent: 'center',
-    padding: 16,
+    width: 46,
+    ...tokens.shadows.card,
   },
-  modalCard: {
-    backgroundColor: '#fff',
-    borderRadius: 10,
-    maxHeight: '80%',
-    padding: 12,
+  sectionCard: {
+    marginBottom: tokens.spacing.md,
   },
-  modalTitle: {
-    fontSize: 20,
-    fontWeight: '600',
-    marginBottom: 10,
+  sectionHeader: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    marginBottom: tokens.spacing.md,
   },
-  modalList: {
-    marginTop: 8,
-    marginBottom: 8,
+  selectorButton: {
+    alignItems: 'center',
+    backgroundColor: tokens.colors.surfaceMuted,
+    borderColor: tokens.colors.border,
+    borderRadius: tokens.radii.md,
+    borderWidth: 1,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: tokens.spacing.md,
+    paddingVertical: tokens.spacing.sm,
   },
-  productOption: {
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
+  selectorLeft: {
+    alignItems: 'center',
+    flex: 1,
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    marginRight: tokens.spacing.sm,
   },
-  productOptionTitle: {
-    fontSize: 15,
-    fontWeight: '500',
-    color: '#111827',
-  },
-  productOptionMeta: {
-    color: '#6b7280',
-    fontSize: 13,
+  selectorHint: {
+    fontSize: tokens.typography.sizeSm,
     marginTop: 2,
   },
-  emptyText: {
-    color: '#666',
-    paddingVertical: 8,
-    textAlign: 'center',
+  movementGrid: {
+    gap: tokens.spacing.sm,
   },
-  closeButton: {
-    alignSelf: 'flex-end',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+  movementCard: {
+    backgroundColor: tokens.colors.surfaceMuted,
+    borderColor: '#CBD5E1',
+    borderRadius: tokens.radii.md,
+    borderWidth: 1,
+    padding: tokens.spacing.md,
   },
-  closeButtonText: {
-    color: '#1d4ed8',
+  movementCardSelected: {
+    backgroundColor: '#EAF1FF',
+    borderColor: '#9DB8F8',
+  },
+  movementCardWarning: {
+    backgroundColor: '#FFF7EC',
+    borderColor: '#E8C48B',
+  },
+  movementCardWarningSelected: {
+    backgroundColor: '#FFEFD7',
+    borderColor: '#DFA85E',
+  },
+  movementLabel: {
+    fontWeight: '700',
+  },
+  movementLabelSelected: {
+    color: tokens.colors.primaryDark,
+  },
+  movementLabelWarning: {
+    color: tokens.colors.warning,
+  },
+  movementDescription: {
+    fontSize: tokens.typography.sizeSm,
+    marginTop: 2,
+  },
+  warningHint: {
+    alignItems: 'center',
+    backgroundColor: '#FFF3E3',
+    borderColor: '#F1D5A2',
+    borderRadius: tokens.radii.md,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    marginTop: tokens.spacing.md,
+    padding: tokens.spacing.sm,
+  },
+  warningHintText: {
+    color: tokens.colors.warning,
+    flex: 1,
+    fontSize: tokens.typography.sizeSm,
+  },
+  noteInput: {
+    minHeight: 92,
+  },
+  errorBox: {
+    alignItems: 'center',
+    backgroundColor: '#FFF1F0',
+    borderColor: '#F3C8C5',
+    borderRadius: tokens.radii.md,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    marginBottom: tokens.spacing.sm,
+    padding: tokens.spacing.sm,
+  },
+  errorText: {
+    color: tokens.colors.error,
+    flex: 1,
+    fontSize: tokens.typography.sizeSm,
+  },
+  successCardWrap: {
+    marginBottom: tokens.spacing.sm,
+  },
+  successHeader: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    marginBottom: tokens.spacing.sm,
+  },
+  stockPill: {
+    alignItems: 'center',
+    backgroundColor: '#EAF7EF',
+    borderColor: '#B8E3C6',
+    borderRadius: tokens.radii.pill,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    marginTop: tokens.spacing.sm,
+    paddingHorizontal: tokens.spacing.md,
+    paddingVertical: tokens.spacing.xs,
+    alignSelf: 'flex-start',
+  },
+  stockPillLabel: {
+    color: tokens.colors.success,
+    fontSize: tokens.typography.sizeSm,
     fontWeight: '600',
+  },
+  stockPillValue: {
+    color: tokens.colors.success,
+    fontWeight: '800',
+  },
+  submitButton: {
+    marginBottom: tokens.spacing.xl,
+    marginTop: tokens.spacing.sm,
+  },
+  modalBackdrop: {
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    flex: 1,
+    justifyContent: 'center',
+    padding: tokens.spacing.lg,
+  },
+  modalCard: {
+    backgroundColor: tokens.colors.surface,
+    borderRadius: tokens.radii.lg,
+    maxHeight: '80%',
+    padding: tokens.spacing.md,
+  },
+  modalTitleRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: tokens.spacing.sm,
+  },
+  modalList: {
+    marginTop: tokens.spacing.sm,
+  },
+  productOption: {
+    borderBottomColor: '#ECF1F8',
+    borderBottomWidth: 1,
+    paddingVertical: tokens.spacing.sm,
+  },
+  productOptionMeta: {
+    fontSize: tokens.typography.sizeSm,
+    marginTop: 2,
   },
 });

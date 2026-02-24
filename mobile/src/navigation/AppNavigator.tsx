@@ -1,8 +1,11 @@
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
+import AppStartupLoadingScreen from '../components/AppStartupLoadingScreen';
+import AuditLogScreen from '../screens/AuditLogScreen';
 import DashboardScreen from '../screens/DashboardScreen';
+import ExpenseListScreen from '../screens/ExpenseListScreen';
 import InventoryAdjustmentScreen from '../screens/InventoryAdjustmentScreen';
 import LoginScreen from '../screens/LoginScreen';
 import NewSaleScreen from '../screens/NewSaleScreen';
@@ -11,11 +14,16 @@ import ReportsScreen from '../screens/ReportsScreen';
 import SalesHistoryScreen from '../screens/SalesHistoryScreen';
 import { setApiAuthToken } from '../services/api';
 import { getAuthToken } from '../storage/tokenStorage';
-import type { RootTabParamList } from '../types/navigation';
+import type { AuthenticatedTabName, RootTabParamList } from '../types/navigation';
+import { AppIcon, TAB_ICON_BY_ROUTE } from '../ui/icons';
 
 const Tab = createBottomTabNavigator<RootTabParamList>();
 
-export default function AppNavigator() {
+type AppNavigatorProps = {
+  initialTab?: AuthenticatedTabName;
+};
+
+export default function AppNavigator({ initialTab }: AppNavigatorProps) {
   const [isAuthReady, setIsAuthReady] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
 
@@ -36,11 +44,7 @@ export default function AppNavigator() {
   }, []);
 
   if (!isAuthReady) {
-    return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-        <ActivityIndicator />
-      </View>
-    );
+    return <AppStartupLoadingScreen message="Restoring your session..." />;
   }
 
   if (!isAuthenticated) {
@@ -59,10 +63,19 @@ export default function AppNavigator() {
 
   return (
     <Tab.Navigator
-      initialRouteName="Dashboard"
-      screenOptions={{
+      initialRouteName={initialTab ?? 'Dashboard'}
+      screenOptions={({ route }) => ({
         headerTitleAlign: 'center',
-      }}
+        tabBarIcon: ({ color }) => (
+          <AppIcon name={TAB_ICON_BY_ROUTE[route.name]} size="md" color={color} />
+        ),
+        headerTitle: () => (
+          <View style={styles.headerTitleRow}>
+            <AppIcon name={TAB_ICON_BY_ROUTE[route.name]} size="md" color="#334155" />
+            <Text style={styles.headerTitleText}>{route.name}</Text>
+          </View>
+        ),
+      })}
     >
       <Tab.Screen name="Dashboard" component={DashboardScreen} />
       <Tab.Screen name="Products" component={ProductsScreen} />
@@ -70,6 +83,21 @@ export default function AppNavigator() {
       <Tab.Screen name="New Sale" component={NewSaleScreen} />
       <Tab.Screen name="Sales History" component={SalesHistoryScreen} />
       <Tab.Screen name="Reports" component={ReportsScreen} />
+      <Tab.Screen name="Expenses" component={ExpenseListScreen} />
+      <Tab.Screen name="Audit Logs" component={AuditLogScreen} />
     </Tab.Navigator>
   );
 }
+
+const styles = StyleSheet.create({
+  headerTitleRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 6,
+  },
+  headerTitleText: {
+    color: '#0f172a',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+});

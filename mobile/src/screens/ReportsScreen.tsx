@@ -1,17 +1,20 @@
 import axios from 'axios';
-import { useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Animated, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
+import {
+  AppButton,
+  AppCard,
+  AppInput,
+  AppScreen,
+  AppText,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+} from '../components/ui';
 import { api } from '../services/api';
+import { tokens } from '../theme/tokens';
+import { AppIcon } from '../ui/icons';
 
 type PaymentTotals = {
   cash: string | number;
@@ -69,6 +72,7 @@ function isValidDateInput(value: string): boolean {
 export default function ReportsScreen() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [formResetKey, setFormResetKey] = useState(0);
 
   const [report, setReport] = useState<ReportsSummary | null>(null);
   const [lastRunRange, setLastRunRange] = useState<DateRange | null>(null);
@@ -76,6 +80,7 @@ export default function ReportsScreen() {
   const [isLoading, setIsLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const metricsAnim = useRef(new Animated.Value(0)).current;
 
   async function fetchReport(range: DateRange, mode: 'loading' | 'refresh' = 'loading') {
     if (mode === 'loading') {
@@ -97,7 +102,20 @@ export default function ReportsScreen() {
     } catch (error) {
       if (axios.isAxiosError(error)) {
         const detail = error.response?.data?.detail;
-        setErrorMessage(typeof detail === 'string' ? detail : 'Could not load report summary.');
+        if (typeof detail === 'string') {
+          const normalized = detail.toLowerCase();
+          if (normalized.includes('invalid start date')) {
+            setStartDate('');
+            setErrorMessage('Start date was invalid and has been cleared. Use YYYY-MM-DD.');
+          } else if (normalized.includes('invalid end date')) {
+            setEndDate('');
+            setErrorMessage('End date was invalid and has been cleared. Use YYYY-MM-DD.');
+          } else {
+            setErrorMessage(detail);
+          }
+        } else {
+          setErrorMessage('Could not load report summary.');
+        }
       } else {
         setErrorMessage('Could not load report summary.');
       }
@@ -109,6 +127,18 @@ export default function ReportsScreen() {
       }
     }
   }
+
+  useEffect(() => {
+    if (!report) {
+      return;
+    }
+    metricsAnim.setValue(0);
+    Animated.timing(metricsAnim, {
+      toValue: 1,
+      duration: 280,
+      useNativeDriver: true,
+    }).start();
+  }, [metricsAnim, report]);
 
   function handleRunReport() {
     setErrorMessage('');
@@ -142,178 +172,273 @@ export default function ReportsScreen() {
     fetchReport(lastRunRange, 'refresh');
   }
 
+  function clearDatesForRetry() {
+    setStartDate('');
+    setEndDate('');
+    setErrorMessage('');
+    setLastRunRange(null);
+    setReport(null);
+    setFormResetKey((prev) => prev + 1);
+  }
+
+  if (isLoading && !report) {
+    return (
+      <AppScreen>
+        <LoadingState message="Running report..." />
+      </AppScreen>
+    );
+  }
+
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.content}
-      refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} />}
-    >
-      <Text style={styles.title}>Reports</Text>
+    <AppScreen padded={false}>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} />}
+      >
+        <View style={styles.headerRow}>
+          <View>
+            <AppText variant="title">Reports</AppText>
+            <AppText muted>Business analytics snapshot</AppText>
+          </View>
+          <View style={styles.headerIcon}>
+            <AppIcon name="reports" size="lg" color={tokens.colors.primary} />
+          </View>
+        </View>
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Date Range</Text>
-        <TextInput
-          value={startDate}
-          onChangeText={setStartDate}
-          placeholder="Start date (YYYY-MM-DD)"
-          style={styles.input}
-          autoCapitalize="none"
-        />
-        <TextInput
-          value={endDate}
-          onChangeText={setEndDate}
-          placeholder="End date (YYYY-MM-DD)"
-          style={styles.input}
-          autoCapitalize="none"
-        />
-        <Pressable style={styles.runButton} onPress={handleRunReport} disabled={isLoading}>
-          {isLoading ? (
-            <ActivityIndicator color="#fff" />
-          ) : (
-            <Text style={styles.runButtonText}>Run Report</Text>
-          )}
-        </Pressable>
+        <AppCard style={styles.sectionCard} key={formResetKey}>
+          <View style={styles.sectionTitleRow}>
+            <AppIcon name="search" size="sm" color={tokens.colors.primary} />
+            <AppText variant="subtitle">Date Range</AppText>
+          </View>
+          <View style={styles.dateInputsRow}>
+            <AppInput
+              autoCapitalize="none"
+              label="Start Date"
+              onChangeText={setStartDate}
+              placeholder="YYYY-MM-DD"
+              value={startDate}
+              style={styles.dateInput}
+            />
+            <AppInput
+              autoCapitalize="none"
+              label="End Date"
+              onChangeText={setEndDate}
+              placeholder="YYYY-MM-DD"
+              value={endDate}
+              style={styles.dateInput}
+            />
+          </View>
+          <AppButton mode="contained" onPress={handleRunReport} loading={isLoading} disabled={isLoading}>
+            Run Report
+          </AppButton>
+        </AppCard>
+
+        {errorMessage ? (
+          <ErrorState
+            title="Report Error"
+            message={errorMessage}
+            onRetry={clearDatesForRetry}
+            retryLabel="Clear Data & Try Again"
+          />
+        ) : null}
+
+        {!report && !isLoading ? (
+          <EmptyState title="No Report Yet" message="Choose a date range and run report." />
+        ) : null}
+
+        {report ? (
+          <Animated.View
+            style={{
+              opacity: metricsAnim,
+              transform: [
+                {
+                  translateY: metricsAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [8, 0],
+                  }),
+                },
+              ],
+            }}
+          >
+            <View style={styles.metricsRow}>
+              <MetricCard
+                icon="newSale"
+                label="Total Sales"
+                value={formatMoney(report.total_sales_amount)}
+              />
+              <MetricCard icon="salesHistory" label="Sales Count" value={String(report.sales_count)} />
+              <MetricCard icon="expenses" label="Expenses" value={formatMoney(report.total_expenses)} />
+            </View>
+
+            <AppCard style={styles.sectionCard}>
+              <View style={styles.sectionTitleRow}>
+                <AppIcon name="newSale" size="sm" color={tokens.colors.primary} />
+                <AppText variant="subtitle">Payment Totals</AppText>
+              </View>
+              <SummaryRow label="Cash" value={formatMoney(report.totals_by_payment_method.cash)} />
+              <SummaryRow label="Card" value={formatMoney(report.totals_by_payment_method.card)} />
+              <SummaryRow label="Bank" value={formatMoney(report.totals_by_payment_method.bank)} />
+            </AppCard>
+
+            <AppCard style={styles.sectionCard}>
+              <View style={styles.sectionTitleRow}>
+                <AppIcon name="products" size="sm" color={tokens.colors.primary} />
+                <AppText variant="subtitle">Top Products By Quantity</AppText>
+              </View>
+              {report.top_products_by_quantity.length ? (
+                report.top_products_by_quantity.map((product) => (
+                  <SummaryRow
+                    key={product.product_id}
+                    label={`${product.product_name} (${product.sku || 'N/A'})`}
+                    value={`Qty ${product.total_quantity}`}
+                  />
+                ))
+              ) : (
+                <EmptyState title="No Product Sales" message="No product sales in this date range." />
+              )}
+            </AppCard>
+
+            <AppCard style={styles.sectionCard}>
+              <View style={styles.sectionTitleRow}>
+                <AppIcon name="warning" size="sm" color={tokens.colors.warning} />
+                <AppText variant="subtitle">Low Stock Products</AppText>
+              </View>
+              {report.low_stock_products.length ? (
+                report.low_stock_products.map((product) => (
+                  <SummaryRow
+                    key={product.product_id}
+                    label={`${product.product_name} (${product.sku || 'N/A'})`}
+                    value={`Stock ${product.computed_stock}`}
+                    warning={product.computed_stock <= 5}
+                  />
+                ))
+              ) : (
+                <EmptyState title="No Low Stock Items" message="All products are above low-stock threshold." />
+              )}
+            </AppCard>
+          </Animated.View>
+        ) : null}
+      </ScrollView>
+    </AppScreen>
+  );
+}
+
+function MetricCard({ icon, label, value }: { icon: 'newSale' | 'salesHistory' | 'expenses'; label: string; value: string }) {
+  return (
+    <AppCard style={styles.metricCard}>
+      <View style={styles.metricIconWrap}>
+        <AppIcon name={icon} size="sm" color={tokens.colors.primary} />
       </View>
+      <AppText muted style={styles.metricLabel}>
+        {label}
+      </AppText>
+      <AppText style={styles.metricValue}>{value}</AppText>
+    </AppCard>
+  );
+}
 
-      {errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
-
-      {!report && !isLoading ? (
-        <Text style={styles.emptyText}>Run a report to see summary data.</Text>
-      ) : null}
-
-      {report ? (
-        <>
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Summary</Text>
-            <Text style={styles.metricText}>
-              Total Sales Amount: {formatMoney(report.total_sales_amount)}
-            </Text>
-            <Text style={styles.metricText}>Sales Count: {report.sales_count}</Text>
-            <Text style={styles.metricText}>Total Expenses: {formatMoney(report.total_expenses)}</Text>
-          </View>
-
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Totals By Payment Method</Text>
-            <Text style={styles.metricText}>
-              Cash: {formatMoney(report.totals_by_payment_method.cash)}
-            </Text>
-            <Text style={styles.metricText}>
-              Card: {formatMoney(report.totals_by_payment_method.card)}
-            </Text>
-            <Text style={styles.metricText}>
-              Bank: {formatMoney(report.totals_by_payment_method.bank)}
-            </Text>
-          </View>
-
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Top Products By Quantity</Text>
-            {report.top_products_by_quantity.length ? (
-              report.top_products_by_quantity.map((product) => (
-                <View key={product.product_id} style={styles.listRow}>
-                  <Text style={styles.listPrimary}>
-                    {product.product_name} ({product.sku})
-                  </Text>
-                  <Text style={styles.listSecondary}>Qty sold: {product.total_quantity}</Text>
-                </View>
-              ))
-            ) : (
-              <Text style={styles.emptyInlineText}>No product sales in this date range.</Text>
-            )}
-          </View>
-
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Low Stock Products</Text>
-            {report.low_stock_products.length ? (
-              report.low_stock_products.map((product) => (
-                <View key={product.product_id} style={styles.listRow}>
-                  <Text style={styles.listPrimary}>
-                    {product.product_name} ({product.sku})
-                  </Text>
-                  <Text style={styles.listSecondary}>Current stock: {product.computed_stock}</Text>
-                </View>
-              ))
-            ) : (
-              <Text style={styles.emptyInlineText}>No low-stock products.</Text>
-            )}
-          </View>
-        </>
-      ) : null}
-    </ScrollView>
+function SummaryRow({
+  label,
+  value,
+  warning = false,
+}: {
+  label: string;
+  value: string;
+  warning?: boolean;
+}) {
+  return (
+    <View style={styles.summaryRow}>
+      <AppText style={styles.summaryLabel}>{label}</AppText>
+      <AppText style={warning ? styles.summaryValueWarning : styles.summaryValue}>{value}</AppText>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f7f8fa',
+    backgroundColor: tokens.colors.background,
   },
   content: {
-    padding: 16,
-    paddingBottom: 24,
+    padding: tokens.spacing.lg,
+    paddingBottom: tokens.spacing.xl,
   },
-  title: {
-    fontSize: 28,
-    fontWeight: '700',
-    marginBottom: 12,
-  },
-  section: {
-    backgroundColor: '#fff',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#e6e6e6',
-    padding: 12,
-    marginBottom: 12,
-  },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    marginBottom: 8,
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    backgroundColor: '#fff',
-    marginBottom: 8,
-  },
-  runButton: {
-    backgroundColor: '#1d4ed8',
-    borderRadius: 8,
-    paddingVertical: 12,
+  headerRow: {
     alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: tokens.spacing.md,
   },
-  runButtonText: {
-    color: '#fff',
-    fontWeight: '600',
+  headerIcon: {
+    alignItems: 'center',
+    backgroundColor: tokens.colors.surface,
+    borderColor: tokens.colors.border,
+    borderRadius: tokens.radii.pill,
+    borderWidth: 1,
+    height: 46,
+    justifyContent: 'center',
+    width: 46,
+    ...tokens.shadows.card,
   },
-  errorText: {
-    color: '#c62828',
-    marginBottom: 10,
+  sectionCard: {
+    marginBottom: tokens.spacing.md,
   },
-  emptyText: {
-    color: '#666',
-    marginBottom: 10,
+  sectionTitleRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    marginBottom: tokens.spacing.sm,
   },
-  metricText: {
-    marginBottom: 6,
-    color: '#111827',
+  dateInputsRow: {
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    marginBottom: tokens.spacing.sm,
   },
-  listRow: {
-    paddingVertical: 8,
+  dateInput: {
+    flex: 1,
+  },
+  metricsRow: {
+    gap: tokens.spacing.sm,
+    marginBottom: tokens.spacing.md,
+  },
+  metricCard: {
+    marginBottom: 0,
+  },
+  metricIconWrap: {
+    alignItems: 'center',
+    backgroundColor: '#EAF1FF',
+    borderRadius: tokens.radii.pill,
+    height: 30,
+    justifyContent: 'center',
+    marginBottom: tokens.spacing.sm,
+    width: 30,
+  },
+  metricLabel: {
+    fontSize: tokens.typography.sizeSm,
+    marginBottom: 2,
+  },
+  metricValue: {
+    fontSize: 26,
+    fontWeight: '800',
+  },
+  summaryRow: {
+    alignItems: 'center',
+    borderBottomColor: '#ECF1F8',
     borderBottomWidth: 1,
-    borderBottomColor: '#f1f1f1',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: tokens.spacing.sm,
   },
-  listPrimary: {
-    fontWeight: '600',
-    color: '#111827',
+  summaryLabel: {
+    flex: 1,
+    marginRight: tokens.spacing.sm,
   },
-  listSecondary: {
-    marginTop: 2,
-    color: '#374151',
+  summaryValue: {
+    fontWeight: '700',
   },
-  emptyInlineText: {
-    color: '#666',
+  summaryValueWarning: {
+    color: tokens.colors.warning,
+    fontWeight: '700',
   },
 });

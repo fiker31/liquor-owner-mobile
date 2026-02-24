@@ -1,18 +1,21 @@
 import axios from 'axios';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  FlatList,
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
+import {
+  AppButton,
+  AppCard,
+  AppInput,
+  AppScreen,
+  AppText,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+} from '../components/ui';
 import { api } from '../services/api';
+import { tokens } from '../theme/tokens';
+import { AppIcon } from '../ui/icons';
 
 type SaleListItem = {
   id: number;
@@ -22,6 +25,17 @@ type SaleListItem = {
 };
 
 const PAYMENT_METHODS = ['cash', 'card', 'bank'] as const;
+
+function isValidDateInput(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const date = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(date.getTime())) {
+    return false;
+  }
+  return date.toISOString().slice(0, 10) === value;
+}
 
 function formatMoney(value: string | number): string {
   const amount = typeof value === 'string' ? Number(value) : value;
@@ -41,7 +55,6 @@ function formatDateTime(value: string): string {
 
 export default function SalesHistoryScreen() {
   const router = useRouter();
-
   const [sales, setSales] = useState<SaleListItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -50,6 +63,7 @@ export default function SalesHistoryScreen() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'' | (typeof PAYMENT_METHODS)[number]>('');
+  const listAnim = useRef(new Animated.Value(0)).current;
 
   const fetchSales = useCallback(
     async (mode: 'loading' | 'refresh' = 'loading') => {
@@ -61,12 +75,28 @@ export default function SalesHistoryScreen() {
 
       setErrorMessage('');
       try {
-        const params: Record<string, string> = {};
-        if (startDate.trim()) {
-          params.start_date = startDate.trim();
+        const start = startDate.trim();
+        const end = endDate.trim();
+
+        if (start && !isValidDateInput(start)) {
+          setErrorMessage('Start date must be in YYYY-MM-DD format.');
+          return;
         }
-        if (endDate.trim()) {
-          params.end_date = endDate.trim();
+        if (end && !isValidDateInput(end)) {
+          setErrorMessage('End date must be in YYYY-MM-DD format.');
+          return;
+        }
+        if (start && end && start > end) {
+          setErrorMessage('Start date cannot be after end date.');
+          return;
+        }
+
+        const params: Record<string, string> = {};
+        if (start) {
+          params.start_date = start;
+        }
+        if (end) {
+          params.end_date = end;
         }
         if (paymentMethod) {
           params.payment_method = paymentMethod;
@@ -77,7 +107,20 @@ export default function SalesHistoryScreen() {
       } catch (error) {
         if (axios.isAxiosError(error)) {
           const detail = error.response?.data?.detail;
-          setErrorMessage(typeof detail === 'string' ? detail : 'Could not load sales history.');
+          if (typeof detail === 'string') {
+            const normalized = detail.toLowerCase();
+            if (normalized.includes('invalid start date')) {
+              setStartDate('');
+              setErrorMessage('Start date was invalid and has been cleared. Use YYYY-MM-DD.');
+            } else if (normalized.includes('invalid end date')) {
+              setEndDate('');
+              setErrorMessage('End date was invalid and has been cleared. Use YYYY-MM-DD.');
+            } else {
+              setErrorMessage(detail);
+            }
+          } else {
+            setErrorMessage('Could not load sales history.');
+          }
         } else {
           setErrorMessage('Could not load sales history.');
         }
@@ -96,6 +139,18 @@ export default function SalesHistoryScreen() {
     fetchSales('loading');
   }, [fetchSales]);
 
+  useEffect(() => {
+    if (!sales.length) {
+      return;
+    }
+    listAnim.setValue(0);
+    Animated.timing(listAnim, {
+      toValue: 1,
+      duration: 260,
+      useNativeDriver: true,
+    }).start();
+  }, [sales, listAnim]);
+
   const emptyMessage = useMemo(() => {
     if (startDate || endDate || paymentMethod) {
       return 'No sales found for current filters.';
@@ -111,249 +166,302 @@ export default function SalesHistoryScreen() {
     setStartDate('');
     setEndDate('');
     setPaymentMethod('');
+    setErrorMessage('');
+    void fetchSales('loading');
+  }
+
+  function clearFiltersAndRetry() {
+    setStartDate('');
+    setEndDate('');
+    setPaymentMethod('');
+    setErrorMessage('');
+    void fetchSales('loading');
   }
 
   if (isLoading) {
     return (
-      <View style={styles.centered}>
-        <ActivityIndicator size="large" />
-        <Text style={styles.loadingText}>Loading sales history...</Text>
-      </View>
+      <AppScreen>
+        <LoadingState message="Loading sales history..." />
+      </AppScreen>
+    );
+  }
+
+  if (errorMessage && !sales.length) {
+    return (
+      <AppScreen>
+        <ErrorState
+          title="Could not load sales history"
+          message={errorMessage}
+          onRetry={clearFiltersAndRetry}
+          retryLabel="Clear Filters"
+        />
+      </AppScreen>
     );
   }
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Sales History</Text>
-
-      <View style={styles.filtersCard}>
-        <Text style={styles.filtersTitle}>Filters (optional)</Text>
-
-        <TextInput
-          style={styles.input}
-          value={startDate}
-          onChangeText={setStartDate}
-          placeholder="Start date (YYYY-MM-DD)"
-          autoCapitalize="none"
-        />
-
-        <TextInput
-          style={styles.input}
-          value={endDate}
-          onChangeText={setEndDate}
-          placeholder="End date (YYYY-MM-DD)"
-          autoCapitalize="none"
-        />
-
-        <View style={styles.methodsRow}>
-          <Pressable
-            onPress={() => setPaymentMethod('')}
-            style={[styles.methodChip, !paymentMethod ? styles.methodChipActive : null]}
-          >
-            <Text style={[styles.methodText, !paymentMethod ? styles.methodTextActive : null]}>
-              ALL
-            </Text>
-          </Pressable>
-          {PAYMENT_METHODS.map((method) => {
-            const isActive = paymentMethod === method;
-            return (
-              <Pressable
-                key={method}
-                onPress={() => setPaymentMethod(method)}
-                style={[styles.methodChip, isActive ? styles.methodChipActive : null]}
-              >
-                <Text style={[styles.methodText, isActive ? styles.methodTextActive : null]}>
-                  {method.toUpperCase()}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <View style={styles.filterButtonsRow}>
-          <Pressable onPress={applyFilters} style={styles.applyButton}>
-            <Text style={styles.applyButtonText}>Apply</Text>
-          </Pressable>
-          <Pressable onPress={clearFilters} style={styles.clearButton}>
-            <Text style={styles.clearButtonText}>Clear</Text>
-          </Pressable>
-        </View>
-      </View>
-
-      {errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
-
+    <AppScreen padded={false}>
       <FlatList
         data={sales}
         keyExtractor={(item) => String(item.id)}
-        refreshControl={
-          <RefreshControl refreshing={isRefreshing} onRefresh={() => fetchSales('refresh')} />
-        }
+        refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={() => fetchSales('refresh')} />}
         contentContainerStyle={sales.length ? styles.listContent : styles.emptyContent}
-        ListEmptyComponent={<Text style={styles.emptyText}>{emptyMessage}</Text>}
-        renderItem={({ item }) => (
-          <Pressable
-            style={styles.saleCard}
-            onPress={() => router.push({ pathname: '/sale-detail', params: { saleId: String(item.id) } })}
-          >
-            <Text style={styles.saleTitle}>Sale #{item.id}</Text>
-            <Text style={styles.saleMeta}>{formatDateTime(item.created_at)}</Text>
-            <View style={styles.saleBottomRow}>
-              <Text style={styles.saleAmount}>{formatMoney(item.total_amount)}</Text>
-              <Text style={styles.saleMethod}>
-                {item.payment_method ? item.payment_method.toUpperCase() : 'PAYMENT N/A'}
-              </Text>
+        ListHeaderComponent={
+          <View style={styles.headerWrap}>
+            <View style={styles.titleRow}>
+              <View>
+                <AppText variant="title">Sales History</AppText>
+                <AppText muted>Review completed transactions</AppText>
+              </View>
             </View>
-          </Pressable>
+
+            <AppCard style={styles.filtersCard}>
+              <View style={styles.filtersTitleRow}>
+                <AppIcon name="search" size="sm" color={tokens.colors.primary} />
+                <AppText variant="subtitle">Filters</AppText>
+              </View>
+
+              <View style={styles.inputsRow}>
+                <AppInput
+                  autoCapitalize="none"
+                  label="Start Date"
+                  onChangeText={setStartDate}
+                  placeholder="YYYY-MM-DD"
+                  value={startDate}
+                  style={styles.inputHalf}
+                />
+                <AppInput
+                  autoCapitalize="none"
+                  label="End Date"
+                  onChangeText={setEndDate}
+                  placeholder="YYYY-MM-DD"
+                  value={endDate}
+                  style={styles.inputHalf}
+                />
+              </View>
+
+              <View style={styles.methodsRow}>
+                <PaymentMethodChip
+                  label="ALL"
+                  active={!paymentMethod}
+                  onPress={() => setPaymentMethod('')}
+                />
+                {PAYMENT_METHODS.map((method) => (
+                  <PaymentMethodChip
+                    key={method}
+                    label={method.toUpperCase()}
+                    active={paymentMethod === method}
+                    onPress={() => setPaymentMethod(method)}
+                  />
+                ))}
+              </View>
+
+              <View style={styles.actionsRow}>
+                <AppButton mode="contained" onPress={applyFilters} style={styles.actionButton}>
+                  Apply
+                </AppButton>
+                <AppButton mode="outlined" onPress={clearFilters} style={styles.actionButton}>
+                  Clear
+                </AppButton>
+              </View>
+            </AppCard>
+
+            {errorMessage ? (
+              <View style={styles.inlineError}>
+                <AppIcon name="warning" size="sm" color={tokens.colors.error} />
+                <AppText style={styles.inlineErrorText}>{errorMessage}</AppText>
+              </View>
+            ) : null}
+          </View>
+        }
+        ListEmptyComponent={<EmptyState title="No Sales" message={emptyMessage} />}
+        renderItem={({ item }) => (
+          <Animated.View
+            style={{
+              opacity: listAnim,
+              transform: [
+                {
+                  translateY: listAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [8, 0],
+                  }),
+                },
+              ],
+            }}
+          >
+            <Pressable
+              style={styles.saleCardWrap}
+              onPress={() =>
+                router.push({ pathname: '/sale-detail', params: { saleId: String(item.id) } })
+              }
+            >
+              <AppCard>
+                <View style={styles.saleTopRow}>
+                  <View>
+                    <AppText variant="subtitle">Sale #{item.id}</AppText>
+                    <AppText muted style={styles.saleDate}>
+                      {formatDateTime(item.created_at)}
+                    </AppText>
+                  </View>
+                  <View style={styles.chevron}>
+                    <AppIcon name="salesHistory" size="sm" color={tokens.colors.primary} />
+                  </View>
+                </View>
+                <View style={styles.saleBottomRow}>
+                  <AppText style={styles.saleAmount}>{formatMoney(item.total_amount)}</AppText>
+                  <View style={styles.methodBadge}>
+                    <AppText style={styles.methodBadgeText}>
+                      {item.payment_method ? item.payment_method.toUpperCase() : 'N/A'}
+                    </AppText>
+                  </View>
+                </View>
+              </AppCard>
+            </Pressable>
+          </Animated.View>
         )}
       />
-    </View>
+    </AppScreen>
+  );
+}
+
+function PaymentMethodChip({
+  label,
+  active,
+  onPress,
+}: {
+  label: string;
+  active: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable onPress={onPress} style={[styles.methodChip, active ? styles.methodChipActive : null]}>
+      <AppText style={[styles.methodChipText, active ? styles.methodChipTextActive : null]}>{label}</AppText>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f7f8fa',
-    padding: 16,
+  headerWrap: {
+    paddingHorizontal: tokens.spacing.lg,
+    paddingTop: tokens.spacing.lg,
+    paddingBottom: tokens.spacing.sm,
   },
-  centered: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#f7f8fa',
-    padding: 24,
-  },
-  loadingText: {
-    marginTop: 10,
-    color: '#666',
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: '700',
-    marginBottom: 10,
+  titleRow: {
+    marginBottom: tokens.spacing.md,
   },
   filtersCard: {
-    backgroundColor: '#fff',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#e6e6e6',
-    padding: 12,
-    marginBottom: 10,
+    marginBottom: tokens.spacing.md,
   },
-  filtersTitle: {
-    fontWeight: '600',
-    marginBottom: 8,
+  filtersTitleRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    marginBottom: tokens.spacing.sm,
   },
-  input: {
-    backgroundColor: '#fff',
-    borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 8,
+  inputsRow: {
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+  },
+  inputHalf: {
+    flex: 1,
   },
   methodsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 10,
+    gap: tokens.spacing.sm,
+    marginTop: tokens.spacing.sm,
   },
   methodChip: {
+    backgroundColor: tokens.colors.surface,
+    borderColor: tokens.colors.border,
+    borderRadius: tokens.radii.pill,
     borderWidth: 1,
-    borderColor: '#d1d5db',
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    backgroundColor: '#fff',
+    paddingHorizontal: tokens.spacing.md,
+    paddingVertical: tokens.spacing.sm,
   },
   methodChipActive: {
-    backgroundColor: '#1d4ed8',
-    borderColor: '#1d4ed8',
+    backgroundColor: tokens.colors.primary,
+    borderColor: tokens.colors.primary,
   },
-  methodText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#374151',
+  methodChipText: {
+    fontSize: tokens.typography.sizeSm,
+    fontWeight: '700',
   },
-  methodTextActive: {
-    color: '#fff',
+  methodChipTextActive: {
+    color: '#FFFFFF',
   },
-  filterButtonsRow: {
+  actionsRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: tokens.spacing.sm,
+    marginTop: tokens.spacing.md,
   },
-  applyButton: {
+  actionButton: {
     flex: 1,
-    backgroundColor: '#0f766e',
-    borderRadius: 8,
-    paddingVertical: 10,
+  },
+  inlineError: {
     alignItems: 'center',
-  },
-  applyButtonText: {
-    color: '#fff',
-    fontWeight: '600',
-  },
-  clearButton: {
-    flex: 1,
+    backgroundColor: '#FFF1F0',
+    borderColor: '#F3C8C5',
+    borderRadius: tokens.radii.md,
     borderWidth: 1,
-    borderColor: '#d1d5db',
-    borderRadius: 8,
-    paddingVertical: 10,
-    alignItems: 'center',
-    backgroundColor: '#fff',
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    padding: tokens.spacing.sm,
   },
-  clearButtonText: {
-    color: '#374151',
-    fontWeight: '600',
-  },
-  errorText: {
-    color: '#c62828',
-    marginBottom: 8,
+  inlineErrorText: {
+    color: tokens.colors.error,
+    flex: 1,
+    fontSize: tokens.typography.sizeSm,
   },
   listContent: {
-    paddingBottom: 24,
+    paddingBottom: tokens.spacing.xl,
   },
   emptyContent: {
     flexGrow: 1,
-    justifyContent: 'center',
+    paddingBottom: tokens.spacing.xl,
+  },
+  saleCardWrap: {
+    marginBottom: tokens.spacing.sm,
+    marginHorizontal: tokens.spacing.lg,
+  },
+  saleTopRow: {
     alignItems: 'center',
-  },
-  emptyText: {
-    color: '#666',
-  },
-  saleCard: {
-    backgroundColor: '#fff',
-    borderWidth: 1,
-    borderColor: '#e6e6e6',
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 10,
-  },
-  saleTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#111827',
-  },
-  saleMeta: {
-    marginTop: 4,
-    color: '#6b7280',
-    fontSize: 13,
-  },
-  saleBottomRow: {
-    marginTop: 10,
     flexDirection: 'row',
     justifyContent: 'space-between',
+    marginBottom: tokens.spacing.sm,
+  },
+  saleDate: {
+    fontSize: tokens.typography.sizeSm,
+    marginTop: 2,
+  },
+  chevron: {
     alignItems: 'center',
+    backgroundColor: '#EAF1FF',
+    borderRadius: tokens.radii.pill,
+    height: 30,
+    justifyContent: 'center',
+    width: 30,
+  },
+  saleBottomRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
   },
   saleAmount: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#111827',
+    fontSize: 24,
+    fontWeight: '800',
   },
-  saleMethod: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#374151',
+  methodBadge: {
+    backgroundColor: tokens.colors.surfaceMuted,
+    borderColor: tokens.colors.border,
+    borderRadius: tokens.radii.pill,
+    borderWidth: 1,
+    paddingHorizontal: tokens.spacing.sm,
+    paddingVertical: tokens.spacing.xs,
+  },
+  methodBadgeText: {
+    color: tokens.colors.textSecondary,
+    fontSize: tokens.typography.sizeSm,
+    fontWeight: '700',
   },
 });

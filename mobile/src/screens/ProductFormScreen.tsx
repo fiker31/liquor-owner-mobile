@@ -1,18 +1,21 @@
 import axios from 'axios';
-import { useCallback, useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { Switch } from 'react-native-paper';
 
+import {
+  AppButton,
+  AppCard,
+  AppInput,
+  AppScreen,
+  AppText,
+  ErrorState,
+  LoadingState,
+} from '../components/ui';
 import { api } from '../services/api';
+import { tokens } from '../theme/tokens';
+import { AppIcon } from '../ui/icons';
 
 type ProductFormScreenProps = {
   mode: 'create' | 'edit';
@@ -29,6 +32,13 @@ type ProductDetail = {
   selling_price: string | number;
   is_active: boolean;
   is_age_restricted: boolean;
+};
+
+type FieldErrors = {
+  name?: string;
+  costPrice?: string;
+  sellingPrice?: string;
+  category?: string;
 };
 
 function asStringNumber(value: string | number): string {
@@ -69,6 +79,9 @@ export default function ProductFormScreen({ mode, productId }: ProductFormScreen
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+
+  const screenTitle = useMemo(() => (isEdit ? 'Edit Product' : 'New Product'), [isEdit]);
 
   const loadProduct = useCallback(async () => {
     if (!isEdit || !productId) {
@@ -105,30 +118,37 @@ export default function ProductFormScreen({ mode, productId }: ProductFormScreen
     loadProduct();
   }, [loadProduct]);
 
-  function validateForm(): string | null {
+  function validateForm(): { message: string | null; errors: FieldErrors } {
+    const errors: FieldErrors = {};
+
     if (!name.trim()) {
-      return 'Name is required.';
-    }
-    if (!costPrice.trim()) {
-      return 'Cost price is required.';
-    }
-    if (!sellingPrice.trim()) {
-      return 'Selling price is required.';
+      errors.name = 'Name is required.';
     }
 
-    const parsedCost = Number(costPrice);
-    const parsedSelling = Number(sellingPrice);
-    if (Number.isNaN(parsedCost) || parsedCost < 0) {
-      return 'Cost price must be a valid number (0 or greater).';
+    if (!costPrice.trim()) {
+      errors.costPrice = 'Cost price is required.';
+    } else {
+      const parsedCost = Number(costPrice);
+      if (Number.isNaN(parsedCost) || parsedCost < 0) {
+        errors.costPrice = 'Cost price must be a valid number (0 or greater).';
+      }
     }
-    if (Number.isNaN(parsedSelling) || parsedSelling < 0) {
-      return 'Selling price must be a valid number (0 or greater).';
+
+    if (!sellingPrice.trim()) {
+      errors.sellingPrice = 'Selling price is required.';
+    } else {
+      const parsedSelling = Number(sellingPrice);
+      if (Number.isNaN(parsedSelling) || parsedSelling < 0) {
+        errors.sellingPrice = 'Selling price must be a valid number (0 or greater).';
+      }
     }
 
     if (category.trim() && parseMaybeNumber(category) === null) {
-      return 'Category must be a numeric ID if provided.';
+      errors.category = 'Category must be a numeric ID if provided.';
     }
-    return null;
+
+    const firstError = Object.values(errors)[0] ?? null;
+    return { message: firstError, errors };
   }
 
   function readErrorDetail(error: unknown): string {
@@ -161,10 +181,12 @@ export default function ProductFormScreen({ mode, productId }: ProductFormScreen
   async function handleSubmit() {
     setSuccessMessage('');
     setErrorMessage('');
+    setFieldErrors({});
 
-    const validationError = validateForm();
-    if (validationError) {
-      setErrorMessage(validationError);
+    const validation = validateForm();
+    if (validation.message) {
+      setFieldErrors(validation.errors);
+      setErrorMessage(validation.message);
       return;
     }
 
@@ -179,7 +201,6 @@ export default function ProductFormScreen({ mode, productId }: ProductFormScreen
       is_age_restricted: isAgeRestricted,
     };
 
-    // Category setup might not be ready yet. Only send when provided.
     if (categoryId !== null) {
       payload.category = categoryId;
     }
@@ -196,7 +217,7 @@ export default function ProductFormScreen({ mode, productId }: ProductFormScreen
 
       setTimeout(() => {
         router.back();
-      }, 500);
+      }, 550);
     } catch (error) {
       setErrorMessage(readErrorDetail(error));
     } finally {
@@ -206,171 +227,274 @@ export default function ProductFormScreen({ mode, productId }: ProductFormScreen
 
   if (isInitialLoading) {
     return (
-      <View style={styles.centered}>
-        <ActivityIndicator size="large" />
-        <Text style={styles.loadingText}>Loading product...</Text>
-      </View>
+      <AppScreen>
+        <LoadingState message="Loading product details..." />
+      </AppScreen>
+    );
+  }
+
+  if (errorMessage && isEdit && !name && !costPrice && !sellingPrice) {
+    return (
+      <AppScreen>
+        <ErrorState
+          title="Could not load product"
+          message={errorMessage}
+          onRetry={() => {
+            if (router.canGoBack()) {
+              router.back();
+              return;
+            }
+            router.replace({ pathname: '/', params: { tab: 'Products' } });
+          }}
+          retryLabel="Back To Products"
+        />
+      </AppScreen>
     );
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <Text style={styles.title}>{isEdit ? 'Edit Product' : 'Add Product'}</Text>
-      <Text style={styles.subtitle}>
-        {isEdit ? `Editing product #${productId}` : 'Create a new product'}
-      </Text>
+    <AppScreen scrollable>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={styles.headerRow}>
+          <View>
+            <AppText variant="title">{screenTitle}</AppText>
+            <AppText muted>
+              {isEdit ? `Editing product #${productId}` : 'Create a new product item'}
+            </AppText>
+          </View>
+          <View style={styles.headerIconWrap}>
+            <AppIcon name={isEdit ? 'edit' : 'add'} size="lg" color={tokens.colors.primary} />
+          </View>
+        </View>
 
-      <Text style={styles.label}>Name *</Text>
-      <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Product name" />
+        <AppCard style={styles.sectionCard}>
+          <View style={styles.sectionHeader}>
+            <AppIcon name="products" size="sm" color={tokens.colors.primary} />
+            <AppText variant="subtitle">Identity</AppText>
+          </View>
 
-      <Text style={styles.label}>SKU (optional)</Text>
-      <TextInput
-        style={styles.input}
-        value={sku}
-        onChangeText={setSku}
-        placeholder="SKU (auto-generated if blank)"
-        autoCapitalize="characters"
-      />
+          <AppInput
+            label="Name *"
+            onChangeText={setName}
+            placeholder="Product name"
+            value={name}
+            error={Boolean(fieldErrors.name)}
+          />
+          {fieldErrors.name ? <AppText style={styles.fieldError}>{fieldErrors.name}</AppText> : null}
 
-      <Text style={styles.label}>Barcode (optional)</Text>
-      <TextInput
-        style={styles.input}
-        value={barcode}
-        onChangeText={setBarcode}
-        placeholder="Barcode"
-        autoCapitalize="none"
-      />
+          <AppInput
+            autoCapitalize="characters"
+            label="SKU (optional)"
+            onChangeText={setSku}
+            placeholder="Auto-generated if blank"
+            value={sku}
+          />
 
-      <Text style={styles.label}>Category ID (optional for now)</Text>
-      <TextInput
-        style={styles.input}
-        value={category}
-        onChangeText={setCategory}
-        placeholder="Numeric category id"
-        keyboardType="numeric"
-      />
+          <AppInput
+            autoCapitalize="none"
+            label="Barcode (optional)"
+            onChangeText={setBarcode}
+            placeholder="Barcode"
+            value={barcode}
+          />
 
-      <Text style={styles.label}>Cost Price *</Text>
-      <TextInput
-        style={styles.input}
-        value={costPrice}
-        onChangeText={setCostPrice}
-        placeholder="0.00"
-        keyboardType="decimal-pad"
-      />
+          <AppInput
+            keyboardType="numeric"
+            label="Category ID (optional)"
+            onChangeText={setCategory}
+            placeholder="Numeric category id"
+            value={category}
+            error={Boolean(fieldErrors.category)}
+          />
+          {fieldErrors.category ? <AppText style={styles.fieldError}>{fieldErrors.category}</AppText> : null}
+        </AppCard>
 
-      <Text style={styles.label}>Selling Price *</Text>
-      <TextInput
-        style={styles.input}
-        value={sellingPrice}
-        onChangeText={setSellingPrice}
-        placeholder="0.00"
-        keyboardType="decimal-pad"
-      />
+        <AppCard style={styles.sectionCard}>
+          <View style={styles.sectionHeader}>
+            <AppIcon name="reports" size="sm" color={tokens.colors.primary} />
+            <AppText variant="subtitle">Pricing</AppText>
+          </View>
 
-      <View style={styles.switchRow}>
-        <Text style={styles.switchLabel}>Active</Text>
-        <Switch value={isActive} onValueChange={setIsActive} />
+          <AppInput
+            keyboardType="decimal-pad"
+            label="Cost Price *"
+            onChangeText={setCostPrice}
+            placeholder="0.00"
+            value={costPrice}
+            error={Boolean(fieldErrors.costPrice)}
+          />
+          {fieldErrors.costPrice ? (
+            <AppText style={styles.fieldError}>{fieldErrors.costPrice}</AppText>
+          ) : null}
+
+          <AppInput
+            keyboardType="decimal-pad"
+            label="Selling Price *"
+            onChangeText={setSellingPrice}
+            placeholder="0.00"
+            value={sellingPrice}
+            error={Boolean(fieldErrors.sellingPrice)}
+          />
+          {fieldErrors.sellingPrice ? (
+            <AppText style={styles.fieldError}>{fieldErrors.sellingPrice}</AppText>
+          ) : null}
+        </AppCard>
+
+        <AppCard style={styles.sectionCard}>
+          <View style={styles.sectionHeader}>
+            <AppIcon name="success" size="sm" color={tokens.colors.primary} />
+            <AppText variant="subtitle">Status</AppText>
+          </View>
+
+          <ToggleRow
+            label="Active Product"
+            description="Inactive products are hidden from normal workflows."
+            value={isActive}
+            onValueChange={setIsActive}
+          />
+          <ToggleRow
+            label="Age Restricted"
+            description="Enable for products that require age verification."
+            value={isAgeRestricted}
+            onValueChange={setIsAgeRestricted}
+          />
+        </AppCard>
+
+        {errorMessage ? (
+          <View style={styles.errorBox}>
+            <AppIcon name="warning" size="sm" color={tokens.colors.error} />
+            <AppText style={styles.errorText}>{errorMessage}</AppText>
+          </View>
+        ) : null}
+
+        {successMessage ? (
+          <View style={styles.successBox}>
+            <AppIcon name="success" size="sm" color={tokens.colors.success} />
+            <AppText style={styles.successText}>{successMessage}</AppText>
+          </View>
+        ) : null}
+
+        <AppButton
+          disabled={isSubmitting}
+          loading={isSubmitting}
+          mode="contained"
+          onPress={handleSubmit}
+          style={styles.submitButton}
+        >
+          {isEdit ? 'Save Changes' : 'Create Product'}
+        </AppButton>
+      </KeyboardAvoidingView>
+    </AppScreen>
+  );
+}
+
+function ToggleRow({
+  label,
+  description,
+  value,
+  onValueChange,
+}: {
+  label: string;
+  description: string;
+  value: boolean;
+  onValueChange: (value: boolean) => void;
+}) {
+  return (
+    <View style={styles.toggleRow}>
+      <View style={styles.toggleTextCol}>
+        <AppText>{label}</AppText>
+        <AppText muted style={styles.toggleDescription}>
+          {description}
+        </AppText>
       </View>
-
-      <View style={styles.switchRow}>
-        <Text style={styles.switchLabel}>Age Restricted</Text>
-        <Switch value={isAgeRestricted} onValueChange={setIsAgeRestricted} />
-      </View>
-
-      {errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
-      {successMessage ? <Text style={styles.successText}>{successMessage}</Text> : null}
-
-      <Pressable
-        onPress={handleSubmit}
-        disabled={isSubmitting}
-        style={[styles.submitButton, isSubmitting ? styles.submitButtonDisabled : null]}
-      >
-        {isSubmitting ? (
-          <ActivityIndicator color="#fff" />
-        ) : (
-          <Text style={styles.submitButtonText}>{isEdit ? 'Save Changes' : 'Create Product'}</Text>
-        )}
-      </Pressable>
-    </ScrollView>
+      <Switch value={value} onValueChange={onValueChange} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f7f8fa',
-  },
-  content: {
-    padding: 16,
-    paddingBottom: 24,
-  },
-  centered: {
-    flex: 1,
+  headerRow: {
     alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#f7f8fa',
-  },
-  loadingText: {
-    marginTop: 8,
-    color: '#666',
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: '700',
-  },
-  subtitle: {
-    marginTop: 6,
-    marginBottom: 14,
-    color: '#4b5563',
-  },
-  label: {
-    marginBottom: 6,
-    fontWeight: '500',
-    color: '#1f2937',
-  },
-  input: {
-    backgroundColor: '#fff',
-    borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 12,
-  },
-  switchRow: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 8,
-    marginBottom: 6,
+    marginBottom: tokens.spacing.md,
   },
-  switchLabel: {
-    fontSize: 15,
-    color: '#111827',
+  headerIconWrap: {
+    alignItems: 'center',
+    backgroundColor: tokens.colors.surface,
+    borderColor: tokens.colors.border,
+    borderRadius: tokens.radii.pill,
+    borderWidth: 1,
+    height: 46,
+    justifyContent: 'center',
+    width: 46,
+    ...tokens.shadows.card,
+  },
+  sectionCard: {
+    marginBottom: tokens.spacing.md,
+  },
+  sectionHeader: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    marginBottom: tokens.spacing.md,
+  },
+  fieldError: {
+    color: tokens.colors.error,
+    fontSize: tokens.typography.sizeSm,
+    marginBottom: tokens.spacing.sm,
+    marginTop: 2,
+  },
+  toggleRow: {
+    alignItems: 'center',
+    borderBottomColor: '#ECF1F8',
+    borderBottomWidth: 1,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: tokens.spacing.sm,
+  },
+  toggleTextCol: {
+    flex: 1,
+    marginRight: tokens.spacing.md,
+  },
+  toggleDescription: {
+    fontSize: tokens.typography.sizeSm,
+    marginTop: 2,
+  },
+  errorBox: {
+    alignItems: 'center',
+    backgroundColor: '#FFF1F0',
+    borderColor: '#F3C8C5',
+    borderRadius: tokens.radii.md,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    marginBottom: tokens.spacing.sm,
+    padding: tokens.spacing.sm,
   },
   errorText: {
-    color: '#c62828',
-    marginTop: 6,
-    marginBottom: 6,
+    color: tokens.colors.error,
+    flex: 1,
+    fontSize: tokens.typography.sizeSm,
+  },
+  successBox: {
+    alignItems: 'center',
+    backgroundColor: '#EAF7EF',
+    borderColor: '#B8E3C6',
+    borderRadius: tokens.radii.md,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    marginBottom: tokens.spacing.sm,
+    padding: tokens.spacing.sm,
   },
   successText: {
-    color: '#0f766e',
-    marginTop: 6,
-    marginBottom: 6,
+    color: tokens.colors.success,
+    flex: 1,
+    fontSize: tokens.typography.sizeSm,
   },
   submitButton: {
-    marginTop: 12,
-    backgroundColor: '#1d4ed8',
-    borderRadius: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  submitButtonDisabled: {
-    opacity: 0.7,
-  },
-  submitButtonText: {
-    color: '#fff',
-    fontWeight: '600',
+    marginBottom: tokens.spacing.xl,
+    marginTop: tokens.spacing.sm,
   },
 });

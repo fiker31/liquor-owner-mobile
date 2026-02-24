@@ -1,18 +1,30 @@
 import axios from 'axios';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
   Pressable,
   RefreshControl,
   StyleSheet,
-  Text,
-  TextInput,
   View,
+  type ListRenderItem,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import { TextInput as PaperTextInput } from 'react-native-paper';
 
+import BarcodeScannerModal from '../components/BarcodeScannerModal';
+import {
+  AppButton,
+  AppCard,
+  AppInput,
+  AppScreen,
+  AppText,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+} from '../components/ui';
 import { api } from '../services/api';
+import { tokens } from '../theme/tokens';
+import { AppIcon } from '../ui/icons';
 
 type Product = {
   id: number;
@@ -33,12 +45,19 @@ function toMoney(value: string | number): string {
 
 function getCodeLabel(product: Product): string {
   if (product.sku) {
-    return `SKU: ${product.sku}`;
+    return `SKU ${product.sku}`;
   }
   if (product.barcode) {
-    return `Barcode: ${product.barcode}`;
+    return `Barcode ${product.barcode}`;
   }
-  return 'No SKU / barcode';
+  return 'No SKU or barcode';
+}
+
+function getStockTone(stock: number): 'ok' | 'low' {
+  if (stock <= 5) {
+    return 'low';
+  }
+  return 'ok';
 }
 
 export default function ProductsScreen() {
@@ -50,38 +69,62 @@ export default function ProductsScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [scannerVisible, setScannerVisible] = useState(false);
+  const [scanMessage, setScanMessage] = useState('');
+  const [isScanLookup, setIsScanLookup] = useState(false);
+  const [scanNotFound, setScanNotFound] = useState(false);
 
-  const fetchProducts = useCallback(async (mode: 'loading' | 'refresh' = 'loading') => {
-    if (mode === 'loading') {
-      setIsLoading(true);
-    } else {
-      setIsRefreshing(true);
-    }
-
-    setErrorMessage('');
-    try {
-      const params = activeQuery.trim() ? { q: activeQuery.trim() } : undefined;
-      const response = await api.get<Product[]>('/products/', { params });
-      setProducts(response.data);
-    } catch (error) {
-      if (axios.isAxiosError(error)) {
-        const detail = error.response?.data?.detail;
-        if (typeof detail === 'string') {
-          setErrorMessage(detail);
-        } else {
-          setErrorMessage('Could not load products. Please try again.');
-        }
-      } else {
-        setErrorMessage('Unexpected error while loading products.');
-      }
-    } finally {
+  const fetchProducts = useCallback(
+    async (mode: 'loading' | 'refresh' = 'loading') => {
       if (mode === 'loading') {
-        setIsLoading(false);
+        setIsLoading(true);
       } else {
-        setIsRefreshing(false);
+        setIsRefreshing(true);
       }
-    }
-  }, [activeQuery]);
+
+      setErrorMessage('');
+      try {
+        const params = activeQuery.trim() ? { q: activeQuery.trim() } : undefined;
+        const response = await api.get<Product[]>('/products/', { params });
+        setProducts(response.data);
+        if (isScanLookup) {
+          if (response.data.length === 0) {
+            setScanMessage(
+              `No product found for scanned barcode "${activeQuery.trim()}". You can search manually.`
+            );
+            setScanNotFound(true);
+          } else {
+            setScanMessage(`Scanned barcode matched ${response.data.length} product(s).`);
+            setScanNotFound(false);
+          }
+          setIsScanLookup(false);
+        }
+      } catch (error) {
+        if (axios.isAxiosError(error)) {
+          const detail = error.response?.data?.detail;
+          if (typeof detail === 'string') {
+            setErrorMessage(detail);
+          } else {
+            setErrorMessage('Could not load products. Please try again.');
+          }
+        } else {
+          setErrorMessage('Unexpected error while loading products.');
+        }
+        if (isScanLookup) {
+          setScanMessage('Could not find scanned barcode. You can search manually.');
+          setScanNotFound(true);
+          setIsScanLookup(false);
+        }
+      } finally {
+        if (mode === 'loading') {
+          setIsLoading(false);
+        } else {
+          setIsRefreshing(false);
+        }
+      }
+    },
+    [activeQuery, isScanLookup]
+  );
 
   useEffect(() => {
     fetchProducts('loading');
@@ -91,8 +134,13 @@ export default function ProductsScreen() {
     if (activeQuery.trim()) {
       return 'No products match your search.';
     }
-    return 'No products yet.';
+    return 'No products yet. Add your first item.';
   }, [activeQuery]);
+
+  const renderItem: ListRenderItem<Product> = useCallback(
+    ({ item }) => <ProductRow product={item} onPress={() => openEditProduct(item)} />,
+    []
+  );
 
   function applySearch() {
     setActiveQuery(searchText);
@@ -101,6 +149,8 @@ export default function ProductsScreen() {
   function clearSearch() {
     setSearchText('');
     setActiveQuery('');
+    setScanMessage('');
+    setScanNotFound(false);
   }
 
   function openCreateProduct() {
@@ -114,186 +164,325 @@ export default function ProductsScreen() {
     });
   }
 
+  function handleScannedBarcode(value: string) {
+    setScannerVisible(false);
+    setSearchText(value);
+    setActiveQuery(value);
+    setIsScanLookup(true);
+    setScanMessage(`Scanned barcode: ${value}`);
+  }
+
   if (isLoading) {
     return (
-      <View style={styles.centered}>
-        <ActivityIndicator size="large" />
-        <Text style={styles.loadingText}>Loading products...</Text>
-      </View>
+      <AppScreen>
+        <LoadingState message="Loading products..." />
+      </AppScreen>
+    );
+  }
+
+  if (errorMessage && !products.length) {
+    return (
+      <AppScreen>
+        <ErrorState
+          title="Could not load products"
+          message={errorMessage}
+          onRetry={() => fetchProducts('refresh')}
+        />
+      </AppScreen>
     );
   }
 
   return (
-    <View style={styles.container}>
-      <View style={styles.headerRow}>
-        <Text style={styles.title}>Products</Text>
-        <Pressable onPress={openCreateProduct} style={styles.addButton}>
-          <Text style={styles.addButtonText}>Add Product</Text>
-        </Pressable>
-      </View>
+    <AppScreen padded={false}>
+      <View style={styles.container}>
+        <FlatList
+          contentContainerStyle={products.length ? styles.listContent : styles.emptyListContent}
+          data={products}
+          initialNumToRender={10}
+          keyExtractor={(item) => String(item.id)}
+          maxToRenderPerBatch={12}
+          refreshControl={
+            <RefreshControl refreshing={isRefreshing} onRefresh={() => fetchProducts('refresh')} />
+          }
+          renderItem={renderItem}
+          removeClippedSubviews
+          windowSize={8}
+          ListHeaderComponent={
+            <View style={styles.headerWrap}>
+              <View style={styles.titleRow}>
+                <View>
+                  <AppText variant="title">Products</AppText>
+                  <AppText muted>Search and manage your inventory</AppText>
+                </View>
+              </View>
 
-      <View style={styles.searchRow}>
-        <TextInput
-          autoCapitalize="none"
-          autoCorrect={false}
-          onChangeText={setSearchText}
-          onSubmitEditing={applySearch}
-          placeholder="Search name / SKU / barcode"
-          returnKeyType="search"
-          style={styles.searchInput}
-          value={searchText}
-        />
-        <Pressable onPress={applySearch} style={styles.searchButton}>
-          <Text style={styles.searchButtonText}>Search</Text>
-        </Pressable>
-      </View>
+              <AppCard style={styles.searchCard}>
+                <View style={styles.searchInputRow}>
+                  <AppInput
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    left={<PaperTextInput.Icon icon="magnify" />}
+                    onChangeText={setSearchText}
+                    onSubmitEditing={applySearch}
+                    placeholder="Search name, SKU, barcode"
+                    returnKeyType="search"
+                    value={searchText}
+                    style={styles.searchInput}
+                  />
+                  <Pressable onPress={() => setScannerVisible(true)} style={styles.scanIconButton}>
+                    <AppIcon name="barcode" size="md" color={tokens.colors.primary} />
+                  </Pressable>
+                </View>
 
-      {activeQuery ? (
-        <Pressable onPress={clearSearch} style={styles.clearSearchButton}>
-          <Text style={styles.clearSearchText}>Clear search</Text>
-        </Pressable>
-      ) : null}
+                <View style={styles.searchActionsRow}>
+                  <AppButton mode="contained" onPress={applySearch} style={styles.searchActionButton}>
+                    Search
+                  </AppButton>
+                  {activeQuery ? (
+                    <AppButton mode="text" onPress={clearSearch}>
+                      Clear
+                    </AppButton>
+                  ) : null}
+                </View>
+              </AppCard>
 
-      {errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
+              {scanMessage ? (
+                <View style={styles.infoRow}>
+                  <AppIcon name="barcode" size="sm" color={tokens.colors.textSecondary} />
+                  <AppText muted style={styles.infoText}>
+                    {scanMessage}
+                  </AppText>
+                </View>
+              ) : null}
 
-      <FlatList
-        contentContainerStyle={products.length ? styles.listContent : styles.emptyListContent}
-        data={products}
-        keyExtractor={(item) => String(item.id)}
-        refreshControl={
-          <RefreshControl refreshing={isRefreshing} onRefresh={() => fetchProducts('refresh')} />
-        }
-        renderItem={({ item }) => (
-          <Pressable onPress={() => openEditProduct(item)} style={styles.card}>
-            <Text style={styles.cardTitle}>{item.name}</Text>
-            <Text style={styles.cardMeta}>{getCodeLabel(item)}</Text>
-            <View style={styles.cardBottomRow}>
-              <Text style={styles.priceText}>{toMoney(item.selling_price)}</Text>
-              <Text style={styles.stockText}>Stock: {item.computed_stock}</Text>
+              {scanNotFound ? (
+                <AppButton
+                  mode="outlined"
+                  onPress={() => {
+                    setSearchText('');
+                    setActiveQuery('');
+                    setScanMessage('Enter name, SKU, or barcode manually.');
+                    setScanNotFound(false);
+                  }}
+                  style={styles.manualSearchButton}
+                >
+                  Search Manually
+                </AppButton>
+              ) : null}
+
+              {errorMessage ? (
+                <View style={styles.errorBox}>
+                  <AppIcon name="warning" size="sm" color={tokens.colors.error} />
+                  <AppText style={styles.errorText}>{errorMessage}</AppText>
+                </View>
+              ) : null}
             </View>
-          </Pressable>
-        )}
-        ListEmptyComponent={<Text style={styles.emptyText}>{emptyText}</Text>}
+          }
+          ListEmptyComponent={<EmptyState title="No Products" message={emptyText} />}
+        />
+
+        <Pressable onPress={openCreateProduct} style={styles.fab}>
+          <AppIcon name="add" size="md" color="#FFFFFF" />
+          <AppText style={styles.fabText}>Add Product</AppText>
+        </Pressable>
+      </View>
+
+      <BarcodeScannerModal
+        visible={scannerVisible}
+        title="Scan Product Barcode"
+        onClose={() => setScannerVisible(false)}
+        onScanned={handleScannedBarcode}
       />
-    </View>
+    </AppScreen>
+  );
+}
+
+function ProductRow({ product, onPress }: { product: Product; onPress: () => void }) {
+  const stockTone = getStockTone(product.computed_stock);
+
+  return (
+    <Pressable onPress={onPress}>
+      <AppCard style={styles.productCard}>
+        <View style={styles.productTopRow}>
+          <View style={styles.productTitleWrap}>
+            <AppText variant="subtitle" numberOfLines={1}>
+              {product.name}
+            </AppText>
+            <AppText muted style={styles.codeText} numberOfLines={1}>
+              {getCodeLabel(product)}
+            </AppText>
+          </View>
+          <View style={[styles.stockBadge, stockTone === 'low' ? styles.stockBadgeLow : styles.stockBadgeOk]}>
+            <AppIcon
+              name={stockTone === 'low' ? 'warning' : 'success'}
+              size="sm"
+              color={stockTone === 'low' ? tokens.colors.warning : tokens.colors.success}
+            />
+            <AppText style={[styles.stockText, stockTone === 'low' ? styles.stockTextLow : styles.stockTextOk]}>
+              {product.computed_stock}
+            </AppText>
+          </View>
+        </View>
+        <View style={styles.productBottomRow}>
+          <AppText muted>Selling Price</AppText>
+          <AppText style={styles.priceText}>{toMoney(product.selling_price)}</AppText>
+        </View>
+      </AppCard>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f7f8fa',
-    paddingHorizontal: 16,
-    paddingTop: 16,
   },
-  centered: {
-    flex: 1,
+  headerWrap: {
+    paddingHorizontal: tokens.spacing.lg,
+    paddingTop: tokens.spacing.lg,
+    paddingBottom: tokens.spacing.sm,
+  },
+  titleRow: {
+    marginBottom: tokens.spacing.md,
+  },
+  searchCard: {
+    marginBottom: tokens.spacing.md,
+  },
+  searchInputRow: {
     alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#f7f8fa',
-  },
-  loadingText: {
-    marginTop: 10,
-    color: '#666',
-  },
-  headerRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: '700',
-  },
-  addButton: {
-    backgroundColor: '#1d4ed8',
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: 8,
-  },
-  addButtonText: {
-    color: '#fff',
-    fontWeight: '600',
-  },
-  searchRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 8,
+    gap: tokens.spacing.sm,
   },
   searchInput: {
     flex: 1,
-    backgroundColor: '#fff',
+  },
+  scanIconButton: {
+    alignItems: 'center',
+    backgroundColor: '#EAF1FF',
+    borderColor: '#C9DAFF',
+    borderRadius: tokens.radii.md,
     borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  searchButton: {
-    backgroundColor: '#0f766e',
-    borderRadius: 8,
-    paddingHorizontal: 14,
+    height: 50,
     justifyContent: 'center',
+    width: 50,
   },
-  searchButtonText: {
-    color: '#fff',
-    fontWeight: '600',
+  searchActionsRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    marginTop: tokens.spacing.sm,
   },
-  clearSearchButton: {
+  searchActionButton: {
+    minWidth: 110,
+  },
+  infoRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    marginBottom: tokens.spacing.sm,
+  },
+  infoText: {
+    flex: 1,
+    fontSize: tokens.typography.sizeSm,
+  },
+  manualSearchButton: {
     alignSelf: 'flex-start',
-    marginBottom: 8,
+    marginBottom: tokens.spacing.sm,
   },
-  clearSearchText: {
-    color: '#1d4ed8',
-    fontWeight: '500',
+  errorBox: {
+    alignItems: 'center',
+    backgroundColor: '#FFF1F0',
+    borderColor: '#F3C8C5',
+    borderRadius: tokens.radii.md,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    padding: tokens.spacing.sm,
   },
   errorText: {
-    color: '#c62828',
-    marginBottom: 8,
+    color: tokens.colors.error,
+    flex: 1,
+    fontSize: tokens.typography.sizeSm,
   },
   listContent: {
-    paddingBottom: 24,
+    paddingBottom: 96,
   },
   emptyListContent: {
     flexGrow: 1,
-    justifyContent: 'center',
+    paddingBottom: 96,
+  },
+  productCard: {
+    marginBottom: tokens.spacing.sm,
+    marginHorizontal: tokens.spacing.lg,
+  },
+  productTopRow: {
     alignItems: 'center',
-  },
-  card: {
-    backgroundColor: '#fff',
-    borderWidth: 1,
-    borderColor: '#e6e6e6',
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 10,
-  },
-  cardTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#111',
-  },
-  cardMeta: {
-    marginTop: 4,
-    color: '#666',
-    fontSize: 13,
-  },
-  cardBottomRow: {
-    marginTop: 10,
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
   },
-  priceText: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#0f172a',
+  productTitleWrap: {
+    flex: 1,
+    marginRight: tokens.spacing.md,
+  },
+  codeText: {
+    fontSize: tokens.typography.sizeSm,
+    marginTop: 2,
+  },
+  stockBadge: {
+    alignItems: 'center',
+    borderRadius: tokens.radii.pill,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 2,
+    paddingHorizontal: tokens.spacing.sm,
+    paddingVertical: tokens.spacing.xs,
+  },
+  stockBadgeOk: {
+    backgroundColor: '#E9F7EE',
+    borderColor: '#B8E3C6',
+  },
+  stockBadgeLow: {
+    backgroundColor: '#FFF3E3',
+    borderColor: '#F1D5A2',
   },
   stockText: {
-    fontSize: 14,
-    color: '#374151',
+    fontSize: tokens.typography.sizeSm,
+    fontWeight: '700',
   },
-  emptyText: {
-    color: '#666',
+  stockTextOk: {
+    color: tokens.colors.success,
+  },
+  stockTextLow: {
+    color: tokens.colors.warning,
+  },
+  productBottomRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: tokens.spacing.md,
+  },
+  priceText: {
+    fontSize: tokens.typography.sizeLg,
+    fontWeight: '700',
+  },
+  fab: {
+    alignItems: 'center',
+    backgroundColor: tokens.colors.primary,
+    borderRadius: tokens.radii.pill,
+    bottom: tokens.spacing.lg,
+    elevation: 5,
+    flexDirection: 'row',
+    gap: tokens.spacing.xs,
+    paddingHorizontal: tokens.spacing.lg,
+    paddingVertical: tokens.spacing.md,
+    position: 'absolute',
+    right: tokens.spacing.lg,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+  },
+  fabText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
   },
 });

@@ -1,18 +1,26 @@
 import axios from 'axios';
-import { useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
 import {
-  ActivityIndicator,
+  Animated,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
 
+import {
+  AppCard,
+  AppScreen,
+  AppText,
+  EmptyState,
+  ErrorState,
+} from '../components/ui';
 import { api } from '../services/api';
+import { tokens } from '../theme/tokens';
 import type { RootTabParamList } from '../types/navigation';
+import { AppIcon } from '../ui/icons';
 
 type RecentSale = {
   id: number;
@@ -53,6 +61,8 @@ export default function DashboardScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const cardAnim = useRef(new Animated.Value(0)).current;
+  const listAnim = useRef(new Animated.Value(0)).current;
 
   const fetchSummary = useCallback(async (mode: 'loading' | 'refresh' = 'loading') => {
     if (mode === 'loading') {
@@ -89,217 +99,468 @@ export default function DashboardScreen() {
     fetchSummary('loading');
   }, [fetchSummary]);
 
+  useEffect(() => {
+    if (!summary) {
+      return;
+    }
+
+    cardAnim.setValue(0);
+    listAnim.setValue(0);
+
+    Animated.sequence([
+      Animated.timing(cardAnim, {
+        toValue: 1,
+        duration: 280,
+        useNativeDriver: true,
+      }),
+      Animated.timing(listAnim, {
+        toValue: 1,
+        duration: 280,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [summary, cardAnim, listAnim]);
+
   if (isLoading) {
-    return (
-      <View style={styles.centered}>
-        <ActivityIndicator size="large" />
-        <Text style={styles.loadingText}>Loading dashboard...</Text>
-      </View>
-    );
+    return <DashboardSkeleton />;
   }
 
   if (errorMessage && !summary) {
     return (
-      <ScrollView
-        contentContainerStyle={styles.centered}
-        refreshControl={
-          <RefreshControl refreshing={isRefreshing} onRefresh={() => fetchSummary('refresh')} />
-        }
-      >
-        <Text style={styles.errorTitle}>Could not load dashboard</Text>
-        <Text style={styles.errorText}>{errorMessage}</Text>
-      </ScrollView>
+      <AppScreen>
+        <ErrorState
+          title="Could not load dashboard"
+          message={errorMessage}
+          onRetry={() => fetchSummary('refresh')}
+        />
+      </AppScreen>
     );
   }
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.content}
-      refreshControl={
-        <RefreshControl refreshing={isRefreshing} onRefresh={() => fetchSummary('refresh')} />
-      }
-    >
-      <Text style={styles.title}>Dashboard</Text>
-      {errorMessage ? <Text style={styles.inlineError}>{errorMessage}</Text> : null}
-
-      <View style={styles.cardsRow}>
-        <View style={styles.card}>
-          <Text style={styles.cardLabel}>Today Sales</Text>
-          <Text style={styles.cardValue}>{toMoney(summary?.today_sales_total ?? 0)}</Text>
+    <AppScreen padded={false}>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl refreshing={isRefreshing} onRefresh={() => fetchSummary('refresh')} />
+        }
+      >
+        <View style={styles.headerRow}>
+          <View>
+            <AppText variant="title">Dashboard</AppText>
+            <AppText muted>Owner operations overview</AppText>
+          </View>
+          <View style={styles.headerIcon}>
+            <AppIcon name="dashboard" size="lg" color={tokens.colors.primary} />
+          </View>
         </View>
-        <View style={styles.card}>
-          <Text style={styles.cardLabel}>Sales Count</Text>
-          <Text style={styles.cardValue}>{summary?.today_sales_count ?? 0}</Text>
-        </View>
-        <View style={styles.card}>
-          <Text style={styles.cardLabel}>Low Stock</Text>
-          <Text style={styles.cardValue}>{summary?.low_stock_count ?? 0}</Text>
-        </View>
-      </View>
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Quick Actions</Text>
-        <View style={styles.quickActionsRow}>
-          <Pressable style={styles.quickActionButton} onPress={() => navigation.navigate('Products')}>
-            <Text style={styles.quickActionText}>Products</Text>
-          </Pressable>
-          <Pressable style={styles.quickActionButton} onPress={() => navigation.navigate('Inventory')}>
-            <Text style={styles.quickActionText}>Inventory</Text>
-          </Pressable>
-          <Pressable style={styles.quickActionButton} onPress={() => navigation.navigate('New Sale')}>
-            <Text style={styles.quickActionText}>New Sale</Text>
-          </Pressable>
-          <Pressable style={styles.quickActionButton} onPress={() => navigation.navigate('Sales History')}>
-            <Text style={styles.quickActionText}>Sales History</Text>
-          </Pressable>
-          <Pressable style={styles.quickActionButton} onPress={() => navigation.navigate('Reports')}>
-            <Text style={styles.quickActionText}>Reports</Text>
-          </Pressable>
-        </View>
-      </View>
+        {errorMessage ? (
+          <View style={styles.inlineErrorBox}>
+            <AppIcon name="warning" size="sm" color={tokens.colors.error} />
+            <AppText style={styles.inlineErrorText}>{errorMessage}</AppText>
+          </View>
+        ) : null}
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Recent Sales</Text>
-        {summary?.recent_sales?.length ? (
-          summary.recent_sales.map((sale) => (
-            <View key={sale.id} style={styles.listItem}>
-              <Text style={styles.listPrimary}>Sale #{sale.id}</Text>
-              <Text style={styles.listSecondary}>
-                {toMoney(sale.total_amount)} {sale.payment_method ? `| ${sale.payment_method}` : ''}
-              </Text>
-            </View>
-          ))
-        ) : (
-          <Text style={styles.emptyText}>No recent sales.</Text>
-        )}
-      </View>
+        <Animated.View
+          style={[
+            styles.cardsRow,
+            {
+              opacity: cardAnim,
+              transform: [
+                {
+                  translateY: cardAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [10, 0],
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
+          <SummaryCard
+            icon="newSale"
+            label="Today Sales Total"
+            tone="primary"
+            value={toMoney(summary?.today_sales_total ?? 0)}
+          />
+          <SummaryCard
+            icon="salesHistory"
+            label="Sales Count"
+            tone="neutral"
+            value={String(summary?.today_sales_count ?? 0)}
+          />
+          <SummaryCard
+            icon="warning"
+            label="Low Stock Count"
+            tone="warning"
+            value={String(summary?.low_stock_count ?? 0)}
+          />
+        </Animated.View>
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Recent Stock Movements</Text>
-        {summary?.recent_stock_movements?.length ? (
-          summary.recent_stock_movements.map((movement) => (
-            <View key={movement.id} style={styles.listItem}>
-              <Text style={styles.listPrimary}>{movement.product_name}</Text>
-              <Text style={styles.listSecondary}>
-                {movement.movement_type} | Qty {movement.quantity}
-              </Text>
-            </View>
-          ))
-        ) : (
-          <Text style={styles.emptyText}>No recent stock movements.</Text>
-        )}
-      </View>
-    </ScrollView>
+        <AppCard style={styles.quickActionsCard}>
+          <AppText variant="subtitle">Quick Actions</AppText>
+          <View style={styles.quickActionsRow}>
+            <QuickActionChip
+              icon="products"
+              label="Products"
+              onPress={() => navigation.navigate('Products')}
+            />
+            <QuickActionChip
+              icon="inventory"
+              label="Inventory"
+              onPress={() => navigation.navigate('Inventory')}
+            />
+            <QuickActionChip
+              icon="newSale"
+              label="New Sale"
+              onPress={() => navigation.navigate('New Sale')}
+            />
+            <QuickActionChip
+              icon="salesHistory"
+              label="Sales History"
+              onPress={() => navigation.navigate('Sales History')}
+            />
+            <QuickActionChip
+              icon="reports"
+              label="Reports"
+              onPress={() => navigation.navigate('Reports')}
+            />
+          </View>
+        </AppCard>
+
+        <Animated.View
+          style={{
+            opacity: listAnim,
+            transform: [
+              {
+                translateY: listAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [12, 0],
+                }),
+              },
+            ],
+          }}
+        >
+          <SectionCard
+            icon="salesHistory"
+            title="Recent Sales"
+            emptyMessage="No recent sales."
+            items={summary?.recent_sales ?? []}
+            renderItem={(sale) => (
+              <ListRow
+                icon="newSale"
+                key={sale.id}
+                subtitle={sale.payment_method ? sale.payment_method : 'No payment method'}
+                title={`Sale #${sale.id}`}
+                value={toMoney(sale.total_amount)}
+              />
+            )}
+          />
+
+          <SectionCard
+            icon="inventory"
+            title="Recent Stock Movements"
+            emptyMessage="No recent stock movements."
+            items={summary?.recent_stock_movements ?? []}
+            renderItem={(movement) => (
+              <ListRow
+                icon={movement.quantity > 0 ? 'success' : 'warning'}
+                key={movement.id}
+                subtitle={`${movement.movement_type} | Qty ${movement.quantity}`}
+                title={movement.product_name}
+              />
+            )}
+          />
+        </Animated.View>
+      </ScrollView>
+    </AppScreen>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f7f8fa',
+    backgroundColor: tokens.colors.background,
   },
   content: {
-    padding: 16,
-    paddingBottom: 24,
+    padding: tokens.spacing.lg,
+    paddingBottom: tokens.spacing.xxl,
   },
-  centered: {
-    flex: 1,
+  headerRow: {
     alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: tokens.spacing.lg,
+  },
+  headerIcon: {
+    alignItems: 'center',
+    backgroundColor: tokens.colors.surface,
+    borderColor: tokens.colors.border,
+    borderRadius: tokens.radii.pill,
+    borderWidth: 1,
+    height: 46,
     justifyContent: 'center',
-    padding: 24,
-    backgroundColor: '#f7f8fa',
+    width: 46,
+    ...tokens.shadows.card,
   },
-  loadingText: {
-    marginTop: 10,
-    color: '#666',
+  inlineErrorBox: {
+    alignItems: 'center',
+    backgroundColor: '#FFF1F0',
+    borderColor: '#F3C8C5',
+    borderRadius: tokens.radii.md,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    marginBottom: tokens.spacing.md,
+    padding: tokens.spacing.sm,
   },
-  title: {
-    fontSize: 28,
-    fontWeight: '700',
-    marginBottom: 12,
+  inlineErrorText: {
+    color: tokens.colors.error,
+    flex: 1,
+    fontSize: tokens.typography.sizeSm,
   },
   cardsRow: {
-    gap: 10,
-    marginBottom: 18,
+    gap: tokens.spacing.sm,
+    marginBottom: tokens.spacing.lg,
   },
-  card: {
-    backgroundColor: '#fff',
-    borderRadius: 10,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#e9e9e9',
-  },
-  cardLabel: {
-    fontSize: 13,
-    color: '#666',
-    marginBottom: 4,
-  },
-  cardValue: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: '#111',
-  },
-  section: {
-    backgroundColor: '#fff',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#e9e9e9',
-    marginBottom: 14,
-    padding: 12,
-  },
-  sectionTitle: {
-    fontSize: 17,
-    fontWeight: '600',
-    marginBottom: 8,
+  quickActionsCard: {
+    marginBottom: tokens.spacing.lg,
   },
   quickActionsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: tokens.spacing.sm,
   },
-  quickActionButton: {
-    backgroundColor: '#eef2ff',
+});
+
+type SummaryCardProps = {
+  icon: 'newSale' | 'salesHistory' | 'warning';
+  label: string;
+  value: string;
+  tone: 'primary' | 'neutral' | 'warning';
+};
+
+function SummaryCard({ icon, label, value, tone }: SummaryCardProps) {
+  const isPrimary = tone === 'primary';
+  const isWarning = tone === 'warning';
+
+  return (
+    <AppCard>
+      <View
+        style={[
+          summaryStyles.iconWrap,
+          isPrimary && summaryStyles.iconWrapPrimary,
+          isWarning && summaryStyles.iconWrapWarning,
+        ]}
+      >
+        <AppIcon
+          name={icon}
+          size="sm"
+          color={isPrimary ? '#FFFFFF' : isWarning ? tokens.colors.warning : tokens.colors.primary}
+        />
+      </View>
+      <AppText muted style={summaryStyles.label}>
+        {label}
+      </AppText>
+      <AppText variant="subtitle" style={summaryStyles.value}>
+        {value}
+      </AppText>
+    </AppCard>
+  );
+}
+
+const summaryStyles = StyleSheet.create({
+  iconWrap: {
+    alignItems: 'center',
+    backgroundColor: tokens.colors.surfaceMuted,
+    borderRadius: tokens.radii.pill,
+    height: 30,
+    justifyContent: 'center',
+    marginBottom: tokens.spacing.sm,
+    width: 30,
+  },
+  iconWrapPrimary: {
+    backgroundColor: tokens.colors.primary,
+  },
+  iconWrapWarning: {
+    backgroundColor: '#FFF3E3',
+  },
+  label: {
+    fontSize: tokens.typography.sizeSm,
+    marginBottom: tokens.spacing.xs,
+  },
+  value: {
+    fontSize: 26,
+  },
+});
+
+type QuickActionChipProps = {
+  icon: 'products' | 'inventory' | 'newSale' | 'salesHistory' | 'reports';
+  label: string;
+  onPress: () => void;
+};
+
+function QuickActionChip({ icon, label, onPress }: QuickActionChipProps) {
+  return (
+    <Pressable onPress={onPress} style={chipStyles.chip}>
+      <AppIcon color={tokens.colors.primaryDark} name={icon} size="sm" />
+      <AppText style={chipStyles.label}>{label}</AppText>
+    </Pressable>
+  );
+}
+
+const chipStyles = StyleSheet.create({
+  chip: {
+    alignItems: 'center',
+    backgroundColor: '#EAF1FF',
+    borderColor: '#C9DAFF',
+    borderRadius: tokens.radii.md,
     borderWidth: 1,
-    borderColor: '#c7d2fe',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    paddingHorizontal: tokens.spacing.md,
+    paddingVertical: tokens.spacing.sm,
   },
-  quickActionText: {
-    color: '#1e3a8a',
+  label: {
+    color: tokens.colors.primaryDark,
+    fontSize: tokens.typography.sizeSm,
     fontWeight: '600',
-    fontSize: 12,
   },
-  listItem: {
-    paddingVertical: 8,
+});
+
+type SectionCardProps<T> = {
+  icon: 'salesHistory' | 'inventory';
+  title: string;
+  emptyMessage: string;
+  items: T[];
+  renderItem: (item: T) => ReactNode;
+};
+
+function SectionCard<T>({ icon, title, emptyMessage, items, renderItem }: SectionCardProps<T>) {
+  return (
+    <AppCard style={{ marginBottom: tokens.spacing.md }}>
+      <View style={sectionStyles.header}>
+        <AppIcon color={tokens.colors.primary} name={icon} size="sm" />
+        <AppText variant="subtitle">{title}</AppText>
+      </View>
+      {items.length ? (
+        items.map((item) => renderItem(item))
+      ) : (
+        <EmptyState message={emptyMessage} title="No data yet" />
+      )}
+    </AppCard>
+  );
+}
+
+const sectionStyles = StyleSheet.create({
+  header: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    marginBottom: tokens.spacing.sm,
+  },
+});
+
+type ListRowProps = {
+  icon: 'newSale' | 'success' | 'warning';
+  title: string;
+  subtitle: string;
+  value?: string;
+};
+
+function ListRow({ icon, title, subtitle, value }: ListRowProps) {
+  return (
+    <View style={rowStyles.row}>
+      <View style={rowStyles.left}>
+        <View style={rowStyles.iconWrap}>
+          <AppIcon
+            color={icon === 'warning' ? tokens.colors.warning : tokens.colors.primary}
+            name={icon}
+            size="sm"
+          />
+        </View>
+        <View style={rowStyles.textCol}>
+          <AppText>{title}</AppText>
+          <AppText muted style={rowStyles.subtitle}>
+            {subtitle}
+          </AppText>
+        </View>
+      </View>
+      {value ? <AppText style={rowStyles.value}>{value}</AppText> : null}
+    </View>
+  );
+}
+
+const rowStyles = StyleSheet.create({
+  row: {
+    alignItems: 'center',
+    borderBottomColor: '#ECF1F8',
     borderBottomWidth: 1,
-    borderBottomColor: '#f1f1f1',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: tokens.spacing.sm,
   },
-  listPrimary: {
-    fontSize: 15,
-    fontWeight: '500',
+  left: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flex: 1,
+    gap: tokens.spacing.sm,
+    marginRight: tokens.spacing.sm,
   },
-  listSecondary: {
-    marginTop: 2,
-    color: '#666',
-    fontSize: 13,
+  iconWrap: {
+    alignItems: 'center',
+    backgroundColor: tokens.colors.surfaceMuted,
+    borderRadius: tokens.radii.pill,
+    height: 30,
+    justifyContent: 'center',
+    width: 30,
   },
-  emptyText: {
-    color: '#777',
-    paddingVertical: 6,
+  textCol: {
+    flex: 1,
   },
-  errorTitle: {
-    fontSize: 20,
-    fontWeight: '600',
-    marginBottom: 8,
+  subtitle: {
+    fontSize: tokens.typography.sizeSm,
   },
-  errorText: {
-    color: '#c62828',
-    textAlign: 'center',
+  value: {
+    fontWeight: '700',
   },
-  inlineError: {
-    color: '#c62828',
-    marginBottom: 10,
+});
+
+function DashboardSkeleton() {
+  return (
+    <AppScreen>
+      <View style={skeletonStyles.header} />
+      <View style={skeletonStyles.card} />
+      <View style={skeletonStyles.card} />
+      <View style={skeletonStyles.card} />
+      <View style={skeletonStyles.section} />
+      <View style={skeletonStyles.section} />
+    </AppScreen>
+  );
+}
+
+const skeletonStyles = StyleSheet.create({
+  header: {
+    backgroundColor: '#E8EEF7',
+    borderRadius: tokens.radii.md,
+    height: 52,
+    marginBottom: tokens.spacing.lg,
+    width: '65%',
+  },
+  card: {
+    backgroundColor: '#E8EEF7',
+    borderRadius: tokens.radii.lg,
+    height: 96,
+    marginBottom: tokens.spacing.sm,
+    width: '100%',
+  },
+  section: {
+    backgroundColor: '#E8EEF7',
+    borderRadius: tokens.radii.lg,
+    height: 180,
+    marginBottom: tokens.spacing.sm,
+    width: '100%',
   },
 });

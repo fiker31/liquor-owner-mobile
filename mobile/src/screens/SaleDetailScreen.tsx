@@ -1,16 +1,12 @@
 import axios from 'axios';
-import { useCallback, useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Animated, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { useRouter } from 'expo-router';
 
+import { AppButton, AppCard, AppScreen, AppText, ErrorState, LoadingState } from '../components/ui';
 import { api } from '../services/api';
+import { tokens } from '../theme/tokens';
+import { AppIcon } from '../ui/icons';
 
 type SaleItem = {
   product_id: number;
@@ -58,10 +54,12 @@ function formatDateTime(value: string): string {
 }
 
 export default function SaleDetailScreen({ saleId }: SaleDetailScreenProps) {
+  const router = useRouter();
   const [sale, setSale] = useState<SaleDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const receiptAnim = useRef(new Animated.Value(0)).current;
 
   const loadSaleDetail = useCallback(
     async (mode: 'loading' | 'refresh' = 'loading') => {
@@ -103,159 +101,257 @@ export default function SaleDetailScreen({ saleId }: SaleDetailScreenProps) {
     loadSaleDetail('loading');
   }, [loadSaleDetail]);
 
+  useEffect(() => {
+    if (!sale) {
+      return;
+    }
+    receiptAnim.setValue(0);
+    Animated.timing(receiptAnim, {
+      toValue: 1,
+      duration: 280,
+      useNativeDriver: true,
+    }).start();
+  }, [sale, receiptAnim]);
+
   if (isLoading) {
     return (
-      <View style={styles.centered}>
-        <ActivityIndicator size="large" />
-        <Text style={styles.loadingText}>Loading sale detail...</Text>
-      </View>
+      <AppScreen>
+        <LoadingState message="Loading sale detail..." />
+      </AppScreen>
     );
   }
 
   if (errorMessage || !sale) {
     return (
-      <View style={styles.centered}>
-        <Text style={styles.errorText}>{errorMessage || 'Sale not found.'}</Text>
-        <Pressable onPress={() => loadSaleDetail('loading')} style={styles.retryButton}>
-          <Text style={styles.retryButtonText}>Retry</Text>
-        </Pressable>
-      </View>
+      <AppScreen>
+        <ErrorState
+          title="Could not load sale"
+          message={errorMessage || 'Sale not found.'}
+          onRetry={() => {
+            if (router.canGoBack()) {
+              router.back();
+              return;
+            }
+            router.replace({ pathname: '/', params: { tab: 'Sales History' } });
+          }}
+          retryLabel="Back To Sales History"
+        />
+      </AppScreen>
     );
   }
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.content}
-      refreshControl={
-        <RefreshControl refreshing={isRefreshing} onRefresh={() => loadSaleDetail('refresh')} />
-      }
-    >
-      <Text style={styles.title}>Sale #{sale.id}</Text>
-      <Text style={styles.metaText}>{formatDateTime(sale.created_at)}</Text>
-      <Text style={styles.totalText}>Total: {formatMoney(sale.total_amount)}</Text>
-      {sale.note ? <Text style={styles.noteText}>Note: {sale.note}</Text> : null}
-
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Items</Text>
-        {sale.items.length ? (
-          sale.items.map((item) => (
-            <View key={`${item.product_id}-${item.product_name}`} style={styles.itemRow}>
-              <Text style={styles.itemName}>{item.product_name}</Text>
-              <Text style={styles.itemMeta}>
-                {item.quantity} x {formatMoney(item.unit_price)} = {formatMoney(item.line_total)}
-              </Text>
+    <AppScreen padded={false}>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={() => loadSaleDetail('refresh')} />}
+      >
+        <Animated.View
+          style={{
+            opacity: receiptAnim,
+            transform: [
+              {
+                translateY: receiptAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [8, 0],
+                }),
+              },
+            ],
+          }}
+        >
+          <AppCard style={styles.receiptCard}>
+            <View style={styles.receiptTop}>
+              <View style={styles.successBadge}>
+                <AppIcon name="success" size="sm" color={tokens.colors.success} />
+                <AppText style={styles.successText}>Completed</AppText>
+              </View>
+              <AppText variant="title" style={styles.saleId}>
+                Sale #{sale.id}
+              </AppText>
+              <AppText muted>{formatDateTime(sale.created_at)}</AppText>
+              <AppText style={styles.totalAmount}>{formatMoney(sale.total_amount)}</AppText>
+              {sale.note ? (
+                <View style={styles.noteBox}>
+                  <AppText muted style={styles.noteLabel}>
+                    Note
+                  </AppText>
+                  <AppText>{sale.note}</AppText>
+                </View>
+              ) : null}
             </View>
-          ))
-        ) : (
-          <Text style={styles.emptyText}>No items.</Text>
-        )}
-      </View>
+          </AppCard>
+        </Animated.View>
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Payment</Text>
-        {sale.payment ? (
-          <>
-            <Text style={styles.paymentText}>Method: {sale.payment.method.toUpperCase()}</Text>
-            <Text style={styles.paymentText}>Amount: {formatMoney(sale.payment.amount)}</Text>
-            {sale.payment.reference ? (
-              <Text style={styles.paymentText}>Reference: {sale.payment.reference}</Text>
-            ) : null}
-            <Text style={styles.paymentText}>
-              Time: {formatDateTime(sale.payment.created_at)}
-            </Text>
-          </>
-        ) : (
-          <Text style={styles.emptyText}>No payment details.</Text>
-        )}
-      </View>
-    </ScrollView>
+        <Animated.View
+          style={{
+            opacity: receiptAnim,
+            transform: [
+              {
+                translateY: receiptAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [10, 0],
+                }),
+              },
+            ],
+          }}
+        >
+          <AppCard style={styles.sectionCard}>
+            <View style={styles.sectionTitleRow}>
+              <AppIcon name="newSale" size="sm" color={tokens.colors.primary} />
+              <AppText variant="subtitle">Payment Summary</AppText>
+            </View>
+            {sale.payment ? (
+              <>
+                <PaymentRow label="Method" value={sale.payment.method.toUpperCase()} />
+                <PaymentRow label="Amount" value={formatMoney(sale.payment.amount)} />
+                {sale.payment.reference ? (
+                  <PaymentRow label="Reference" value={sale.payment.reference} />
+                ) : null}
+                <PaymentRow label="Time" value={formatDateTime(sale.payment.created_at)} />
+              </>
+            ) : (
+              <AppText muted>No payment details.</AppText>
+            )}
+          </AppCard>
+        </Animated.View>
+
+        <Animated.View
+          style={{
+            opacity: receiptAnim,
+            transform: [
+              {
+                translateY: receiptAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [12, 0],
+                }),
+              },
+            ],
+          }}
+        >
+          <AppCard style={styles.sectionCard}>
+            <View style={styles.sectionTitleRow}>
+              <AppIcon name="products" size="sm" color={tokens.colors.primary} />
+              <AppText variant="subtitle">Items</AppText>
+            </View>
+            {sale.items.length ? (
+              sale.items.map((item) => (
+                <View key={`${item.product_id}-${item.product_name}`} style={styles.itemRow}>
+                  <View style={styles.itemLeft}>
+                    <AppText>{item.product_name}</AppText>
+                    <AppText muted style={styles.itemMeta}>
+                      {item.quantity} x {formatMoney(item.unit_price)}
+                    </AppText>
+                  </View>
+                  <AppText style={styles.itemLineTotal}>{formatMoney(item.line_total)}</AppText>
+                </View>
+              ))
+            ) : (
+              <AppText muted>No items.</AppText>
+            )}
+          </AppCard>
+        </Animated.View>
+      </ScrollView>
+    </AppScreen>
+  );
+}
+
+function PaymentRow({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.paymentRow}>
+      <AppText muted>{label}</AppText>
+      <AppText>{value}</AppText>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f7f8fa',
+    backgroundColor: tokens.colors.background,
   },
   content: {
-    padding: 16,
-    paddingBottom: 24,
+    padding: tokens.spacing.lg,
+    paddingBottom: tokens.spacing.xl,
   },
-  centered: {
-    flex: 1,
-    justifyContent: 'center',
+  receiptCard: {
+    marginBottom: tokens.spacing.md,
+  },
+  receiptTop: {
     alignItems: 'center',
-    padding: 24,
-    backgroundColor: '#f7f8fa',
   },
-  loadingText: {
-    marginTop: 10,
-    color: '#666',
-  },
-  errorText: {
-    color: '#c62828',
-    textAlign: 'center',
-  },
-  retryButton: {
-    marginTop: 12,
-    backgroundColor: '#1d4ed8',
-    borderRadius: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  retryButtonText: {
-    color: '#fff',
-    fontWeight: '600',
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: '700',
-  },
-  metaText: {
-    marginTop: 4,
-    color: '#6b7280',
-  },
-  totalText: {
-    marginTop: 8,
-    fontSize: 20,
-    fontWeight: '700',
-  },
-  noteText: {
-    marginTop: 6,
-    color: '#374151',
-  },
-  section: {
-    backgroundColor: '#fff',
-    borderRadius: 10,
+  successBadge: {
+    alignItems: 'center',
+    backgroundColor: '#EAF7EF',
+    borderColor: '#B8E3C6',
+    borderRadius: tokens.radii.pill,
     borderWidth: 1,
-    borderColor: '#e6e6e6',
-    padding: 12,
-    marginTop: 12,
+    flexDirection: 'row',
+    gap: tokens.spacing.xs,
+    marginBottom: tokens.spacing.sm,
+    paddingHorizontal: tokens.spacing.md,
+    paddingVertical: tokens.spacing.xs,
   },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    marginBottom: 8,
+  successText: {
+    color: tokens.colors.success,
+    fontSize: tokens.typography.sizeSm,
+    fontWeight: '700',
+  },
+  saleId: {
+    marginBottom: 2,
+  },
+  totalAmount: {
+    fontSize: 32,
+    fontWeight: '800',
+    marginTop: tokens.spacing.sm,
+  },
+  noteBox: {
+    alignSelf: 'stretch',
+    backgroundColor: tokens.colors.surfaceMuted,
+    borderColor: tokens.colors.border,
+    borderRadius: tokens.radii.md,
+    borderWidth: 1,
+    marginTop: tokens.spacing.md,
+    padding: tokens.spacing.sm,
+  },
+  noteLabel: {
+    fontSize: tokens.typography.sizeSm,
+    marginBottom: 2,
+  },
+  sectionCard: {
+    marginBottom: tokens.spacing.md,
+  },
+  sectionTitleRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+    marginBottom: tokens.spacing.sm,
+  },
+  paymentRow: {
+    alignItems: 'center',
+    borderBottomColor: '#ECF1F8',
+    borderBottomWidth: 1,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: tokens.spacing.sm,
   },
   itemRow: {
-    paddingVertical: 8,
+    alignItems: 'center',
+    borderBottomColor: '#ECF1F8',
     borderBottomWidth: 1,
-    borderBottomColor: '#f1f1f1',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: tokens.spacing.sm,
   },
-  itemName: {
-    fontWeight: '600',
-    color: '#111827',
+  itemLeft: {
+    flex: 1,
+    marginRight: tokens.spacing.sm,
   },
   itemMeta: {
+    fontSize: tokens.typography.sizeSm,
     marginTop: 2,
-    color: '#374151',
   },
-  paymentText: {
-    marginBottom: 6,
-    color: '#111827',
-  },
-  emptyText: {
-    color: '#666',
+  itemLineTotal: {
+    fontWeight: '700',
   },
 });
